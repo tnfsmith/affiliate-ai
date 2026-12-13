@@ -7,9 +7,11 @@ Khung Cloudflare Worker cho Shopee Affiliate: quét sản phẩm hoa hồng tố
 ## Chức năng
 - **Quét sản phẩm** (mỗi 2 giờ): theo từ khoá, sắp theo hoa hồng và lượt bán, lọc đánh giá/lượt bán, chấm điểm.
 - **Tạo bài nháp** theo kênh: kiểm tra lại giá, tạo link rút gọn với sub-ID `kênh-ngách-pID-ngày`, ghi rõ "Quảng cáo", không dùng "nhất/số 1". Có thể bật AI viết bài (API kiểu OpenAI).
-- **Không tự đăng**: bài nằm ở "Bài chờ duyệt", anh duyệt, đăng tay rồi bấm "Đã đăng".
+- **Duyệt trước khi đăng**: bài nằm ở "Bài chờ duyệt", anh sửa và bấm Duyệt. Chỉ bài đã duyệt mới lên lịch được.
+- **Chia sẻ tay**: mỗi bài có nút mở sẵn trang chia sẻ của Facebook, Threads, X, Telegram, LinkedIn (anh tự bấm đăng ở đó).
+- **Đăng tự động theo lịch**: Facebook Page, Threads, Telegram. Chọn giờ (giờ VN) hoặc để trống để tự xếp vào khung giờ trống (`post_slots`, mặc định 09:00, 12:30, 20:00), tối đa `max_per_day` bài/ngày mỗi nền tảng. Cron 15 phút một lần đăng các lịch đến giờ, lỗi thì thử lại tối đa 3 lần. Trang "Lịch đăng" có danh sách sắp đăng, huỷ lịch, lịch sử kèm link bài, nút kiểm tra kết nối. Khi `DRY_RUN=1` lịch vẫn chạy nhưng không đăng thật.
 - **Báo cáo đơn** (23:30 hằng ngày, giờ VN): gom đơn và hoa hồng theo kênh, ngách, bài.
-- **Trang quản lý**: Tổng quan, Sản phẩm, Bài chờ duyệt, Đơn & hoa hồng, Cài đặt, Nhật ký. Đăng nhập bằng ADMIN_TOKEN. Chạy tốt trên điện thoại, có nút đổi nền sáng/tối, mỗi trang khoảng 6 KB, không tải file ngoài.
+- **Trang quản lý**: Tổng quan, Sản phẩm, Bài chờ duyệt, Lịch đăng, Đơn & hoa hồng, Cài đặt, Nhật ký. Đăng nhập bằng ADMIN_TOKEN. Chạy tốt trên điện thoại, có nút đổi nền sáng/tối, mỗi trang khoảng 6 KB, không tải file ngoài.
 - **Chế độ giả (MOCK=1)**: chạy thử với dữ liệu giả khi chưa có quyền Open API.
 
 ## Chạy thử trên máy
@@ -57,6 +59,13 @@ Nên bật thêm **Cloudflare Access** (Zero Trust, miễn phí tới 50 ngườ
 
 Kế hoạch đăng nhập bằng tài khoản xem ở [PLAN.md](PLAN.md).
 
+## Kết nối mạng xã hội
+Đặt các khoá dưới dạng Secret (Worker → Settings → Variables and secrets), nền tảng nào có khoá thì nền tảng đó đăng được:
+- **Facebook Page**: `FB_PAGE_ID`, `FB_PAGE_TOKEN`. Token Page lấy từ `GET /me/accounts` bằng token người dùng dài hạn (token này không hết hạn), app Meta cần quyền `pages_manage_posts`, `pages_read_engagement`, `pages_show_list`. Graph API v27.0.
+- **Threads**: `THREADS_TOKEN` (token dài hạn, quyền `threads_basic`, `threads_content_publish`), `THREADS_USER_ID` (bỏ trống thì dùng `me`). Token Threads hết hạn sau 60 ngày: làm mới bằng `GET https://graph.threads.com/refresh_access_token?grant_type=th_refresh_token&access_token=...` rồi cập nhật Secret. Bài Threads tối đa 500 ký tự, Worker tự cắt nhưng giữ link và dòng "Quảng cáo".
+- **Telegram**: `TELEGRAM_BOT_TOKEN` (tạo bằng @BotFather), `TELEGRAM_CHAT_ID` (vd `@tenkenh`, bot phải là admin của kênh).
+Sau khi đặt khoá: vào "Lịch đăng" → "Kiểm tra kết nối", thử vài bài với `DRY_RUN=1`, ổn rồi đổi `DRY_RUN` thành `0`. Cron cần có `*/15 * * * *` (Settings → Trigger events).
+
 ## Giới hạn gói Free
 10ms CPU mỗi lần chạy, 100.000 request/ngày, D1 5 triệu lượt đọc/ngày. Nếu quét nhiều từ khoá bị quá thời gian, giảm `per_run` hoặc dùng gói Paid $5/tháng.
 
@@ -66,4 +75,4 @@ Kế hoạch đăng nhập bằng tài khoản xem ở [PLAN.md](PLAN.md).
 - `10030`: gọi quá nhanh, chờ rồi chạy lại.
 
 ## Chưa làm (để sau)
-Tự đăng lên Facebook/Threads/WordPress, TikTok/Lazada qua AccessTrade, video.
+Tự làm mới token Threads, đăng ảnh sản phẩm, Zalo OA, WordPress, TikTok/Lazada qua AccessTrade, video.

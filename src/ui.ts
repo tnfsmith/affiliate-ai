@@ -2,13 +2,14 @@
 import { vnd } from "./writer.ts";
 import { getSettings, isMock, vnDate } from "./settings.ts";
 import { csp, nonce } from "./security.ts";
+import { PLATFORMS, configured, ensureScheduleTable, missingKeys, shareLinks } from "./social.ts";
 import type { Env } from "./types.ts";
 
 export const esc = (v: unknown) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const NAV: [string, string][] = [
-  ["/", "Tổng quan"], ["/offers", "Sản phẩm"], ["/posts", "Bài chờ duyệt"],
+  ["/", "Tổng quan"], ["/offers", "Sản phẩm"], ["/posts", "Bài chờ duyệt"], ["/schedule", "Lịch đăng"],
   ["/report", "Đơn & hoa hồng"], ["/settings", "Cài đặt"], ["/logs", "Nhật ký"],
 ];
 
@@ -47,6 +48,10 @@ form{margin:0}form.inline{display:inline-block;margin:0 4px 4px 0}
 .flash{background:var(--ok);color:var(--okf);border-radius:10px;padding:10px 14px;margin-bottom:14px}
 .err{color:#d92d20}label{display:block;margin-bottom:12px}
 .lg{max-width:380px;margin:12vh auto;padding:0 16px}
+.sh{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.sh a{font-size:13px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--fg)}.sh a:hover{background:var(--bg)}
+select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 8px;min-height:34px}
+.row input[type=datetime-local]{flex:0 1 220px;min-width:0}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:var(--soft);color:var(--acc)}
 @media(max-width:680px){.bar{flex-wrap:wrap}nav{order:3;flex-basis:100%}main{padding:12px}.card{padding:12px}}
 @media(prefers-reduced-motion:no-preference){button,nav a{transition:background .15s}}`;
 
@@ -91,13 +96,15 @@ export async function dashboard(env: Env) {
   const drafts = await q("SELECT COUNT(*) n FROM posts WHERE status IN ('draft','approved')");
   const posted = await q("SELECT COUNT(*) n FROM posts WHERE status='posted'");
   const comm = await q("SELECT COALESCE(SUM(item_commission),0) c, COUNT(DISTINCT order_id) o FROM conversions WHERE purchase_time > strftime('%s','now')-30*86400");
+  await ensureScheduleTable(env);
+  const sched = await q("SELECT COUNT(*) n FROM schedules WHERE status='pending'");
   const { results: runs } = await env.DB.prepare("SELECT * FROM runs ORDER BY id DESC LIMIT 5").all<any>();
   return `<div class="kpi"><div><small>Sản phẩm đang theo dõi</small><b>${offers.n}</b></div>
-<div><small>Bài chờ đăng</small><b>${drafts.n}</b></div><div><small>Bài đã đăng</small><b>${posted.n}</b></div>
+<div><small>Bài chờ đăng</small><b>${drafts.n}</b></div><div><small>Lịch sắp đăng</small><b>${sched.n}</b></div><div><small>Bài đã đăng</small><b>${posted.n}</b></div>
 <div><small>Đơn 30 ngày</small><b>${comm.o}</b></div><div><small>Hoa hồng ước tính 30 ngày</small><b>${vnd(comm.c)}</b></div></div>
 <div class="card"><div class="row"><form method="post" action="/run/radar"><button>Chạy quét ngay</button></form>
 <form method="post" action="/run/track"><button class="g">Kéo báo cáo đơn</button></form></div>
-<p><small>Tự động: quét sản phẩm mỗi 2 giờ, kéo báo cáo lúc 23:30 hằng ngày.</small></p></div>
+<p><small>Tự động: quét sản phẩm mỗi 2 giờ, đăng bài theo lịch mỗi 15 phút, kéo báo cáo lúc 23:30 hằng ngày.</small></p></div>
 <div class="card"><b>Lần chạy gần nhất</b>${runsTable(runs ?? [])}</div>`;
 }
 
@@ -122,18 +129,52 @@ export async function offersPage(env: Env, kw = "") {
 }
 
 export async function postsPage(env: Env) {
+  await ensureScheduleTable(env);
   const { results } = await env.DB.prepare(
-    `SELECT p.*, o.product_name FROM posts p LEFT JOIN offers o ON o.item_id=p.item_id
+    `SELECT p.*, o.product_name,
+       (SELECT GROUP_CONCAT(platform || ':' || status, ',') FROM schedules s WHERE s.post_id=p.id AND s.status IN ('pending','running','done','dry','failed')) sched
+     FROM posts p LEFT JOIN offers o ON o.item_id=p.item_id
      WHERE p.status IN ('draft','approved','posted') ORDER BY CASE p.status WHEN 'draft' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, p.id DESC LIMIT 100`,
   ).all<any>();
   if (!results?.length) return `<div class="card">Chưa có bài. Vào <a href="/offers">Sản phẩm</a> và bấm tên kênh để tạo bài nháp.</div>`;
-  return results.map((p) => `<div class="card"><b>#${p.id} · ${esc(p.channel)} · ${esc(p.status)}</b> <small>${esc(p.product_name)} · giá kiểm tra ${esc(vnDate(p.checked_at))}</small>
+  const plats = Object.entries(PLATFORMS);
+  return results.map((p) => {
+    const share = shareLinks(p.body ?? "", p.short_link ?? "").map(([n, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(n)}</a>`).join("");
+    const opts = plats.map(([k, n]) => `<option value="${k}"${k === p.channel ? " selected" : ""}>${esc(n)}${configured(env, k) ? "" : " (chưa có khoá)"}</option>`).join("");
+    const sched = p.status === "approved" || p.status === "posted" ? `<form method="post" action="/posts/${p.id}/schedule" class="row" style="margin-top:8px">
+<select name="platform" aria-label="Nền tảng">${opts}</select><input type="datetime-local" name="when" aria-label="Giờ đăng (giờ Việt Nam)">
+<button>Lên lịch</button><button class="g" formaction="/posts/${p.id}/publish">Đăng ngay</button></form>
+<small>Để trống giờ thì tự xếp vào khung giờ trống gần nhất.</small>` : "";
+    const tags = p.sched ? String(p.sched).split(",").map((x: string) => `<span class="tag">${esc(x)}</span>`).join(" ") : "";
+    return `<div class="card"><b>#${p.id} · ${esc(p.channel)} · ${esc(p.status)}</b> ${tags} <small>${esc(p.product_name)} · giá kiểm tra ${esc(vnDate(p.checked_at))}</small>
 <form method="post" action="/posts/${p.id}/save"><textarea name="body">${esc(p.body)}</textarea>
 <small>Link: ${esc(p.short_link)} · sub-ID: ${esc(p.sub_ids)}</small><p class="row">
 <button name="status" value="${p.status}">Lưu</button>
 ${p.status === "draft" ? `<button name="status" value="approved">Duyệt</button>` : ""}
 ${p.status !== "posted" ? `<button name="status" value="posted">Đã đăng</button>` : ""}
-<button name="status" value="removed" class="g">Xoá</button></p></form></div>`).join("");
+<button name="status" value="removed" class="g">Xoá</button></p></form>
+<div class="sh" aria-label="Chia sẻ thủ công"><small>Chia sẻ tay:</small>${share}</div>${sched}</div>`;
+  }).join("");
+}
+
+export async function schedulePage(env: Env) {
+  await ensureScheduleTable(env);
+  const s = await getSettings(env);
+  const q = (sql: string) => env.DB.prepare(sql).all<any>();
+  const { results: up } = await q(`SELECT s.*, p.body FROM schedules s LEFT JOIN posts p ON p.id=s.post_id WHERE s.status IN ('pending','running') ORDER BY s.run_at LIMIT 100`);
+  const { results: past } = await q(`SELECT s.* FROM schedules s WHERE s.status NOT IN ('pending','running') ORDER BY COALESCE(s.done_at, s.run_at) DESC LIMIT 50`);
+  const st = Object.entries(PLATFORMS).map(([k, n]) => `<tr><td>${esc(n)}</td><td>${configured(env, k) ? "Đã có khoá" : `<small>Thiếu ${esc(missingKeys[k])}</small>`}</td></tr>`).join("");
+  const dry = env.DRY_RUN !== "0" ? `<div class="warn">Đang ở chế độ thử (DRY_RUN=1): lịch vẫn chạy nhưng không đăng thật. Khi đã kiểm tra kết nối ổn, đổi biến DRY_RUN thành "0".</div>` : "";
+  return `${dry}<div class="card"><div class="row" style="justify-content:space-between"><b>Kết nối mạng xã hội</b>
+<div class="row"><form method="post" action="/social/check"><button class="g">Kiểm tra kết nối</button></form>
+<form method="post" action="/schedule/run"><button>Chạy lịch đến giờ</button></form></div></div>
+<div class="tw"><table style="min-width:0">${st}</table></div>
+<small>Khung giờ đăng: ${esc(s.post_slots || "09:00,20:00")} · tối đa ${esc(s.max_per_day || "6")} bài/ngày mỗi nền tảng (sửa ở <a href="/settings">Cài đặt</a>).</small></div>
+<div class="card"><b>Sắp đăng</b><div class="tw"><table><tr><th>Lúc (giờ VN)</th><th>Nền tảng</th><th>Bài</th><th>Ghi chú</th><th></th></tr>${(up ?? []).map((r) =>
+  `<tr><td>${esc(vnDate(r.run_at))}</td><td>${esc(PLATFORMS[r.platform] ?? r.platform)}</td><td>#${r.post_id} <small>${esc(String(r.body ?? "").slice(0, 60))}</small></td><td><small>${esc(r.last_error ?? "")}</small></td>
+<td>${r.status === "pending" ? `<form method="post" action="/schedule/${r.id}/cancel"><button class="g">Huỷ</button></form>` : "đang đăng"}</td></tr>`).join("") || `<tr><td colspan="5"><small>Chưa có lịch. Duyệt bài ở <a href="/posts">Bài chờ duyệt</a> rồi bấm Lên lịch.</small></td></tr>`}</table></div></div>
+<div class="card"><b>Đã chạy</b><div class="tw"><table><tr><th>Lúc</th><th>Nền tảng</th><th>Bài</th><th>Kết quả</th></tr>${(past ?? []).map((r) =>
+  `<tr><td>${esc(vnDate(r.done_at ?? r.run_at))}</td><td>${esc(PLATFORMS[r.platform] ?? r.platform)}</td><td>#${r.post_id}</td><td>${r.status === "done" ? "✅ " : r.status === "failed" ? "❌ " : ""}${esc(r.status)}${r.external_url ? ` · <a href="${esc(r.external_url)}" target="_blank" rel="noopener noreferrer">xem bài</a>` : ""}<br><small>${esc(r.last_error ?? "")}</small></td></tr>`).join("")}</table></div></div>`;
 }
 
 export async function reportPage(env: Env, days = 30) {
@@ -155,6 +196,7 @@ export const SETTING_LABELS: [string, string][] = [
   ["channels", "Kênh (sub1): fb, th, web, zl, tt, sv"], ["min_rating", "Đánh giá tối thiểu"],
   ["min_sales", "Lượt bán tối thiểu"], ["per_run", "Số sản phẩm mỗi lần quét mỗi từ khoá (tối đa 50)"],
   ["xtra_only", "Chỉ lấy sản phẩm có hoa hồng Xtra (1 = có)"], ["use_llm", "Dùng AI viết bài (1 = có, cần LLM_*)"],
+  ["post_slots", "Khung giờ đăng tự động, giờ VN (vd 09:00,12:30,20:00)"], ["max_per_day", "Số bài tối đa mỗi ngày cho mỗi nền tảng"],
 ];
 
 export async function settingsPage(env: Env) {
@@ -162,7 +204,7 @@ export async function settingsPage(env: Env) {
   return `<form method="post" action="/settings" class="card">${SETTING_LABELS.map(([k, label]) =>
     `<label>${esc(label)}<input name="${k}" value="${esc(s[k])}"></label>`).join("")}
 <button>Lưu cài đặt</button></form>
-<div class="card"><small>Khoá bí mật (ADMIN_TOKEN, SHOPEE_APP_ID, SHOPEE_SECRET, LLM_API_KEY) không hiện ở đây. Anh đặt ở Cloudflare: Worker → Settings → Variables and secrets → Add, chọn loại Secret (hoặc <code>npx wrangler secret put TÊN</code>).</small></div>`;
+<div class="card"><small>Khoá bí mật (ADMIN_TOKEN, SHOPEE_APP_ID, SHOPEE_SECRET, LLM_API_KEY, FB_PAGE_ID, FB_PAGE_TOKEN, THREADS_TOKEN, THREADS_USER_ID, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID) không hiện ở đây. Anh đặt ở Cloudflare: Worker → Settings → Variables and secrets → Add, chọn loại Secret (hoặc <code>npx wrangler secret put TÊN</code>).</small></div>`;
 }
 
 export async function logsPage(env: Env) {

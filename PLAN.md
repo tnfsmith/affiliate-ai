@@ -25,3 +25,8 @@ Yêu cầu của anh Thái (13/12/2026), giữ nguyên văn:
 ## Có thể làm thêm
 - Gắn Worker vào tên miền riêng trên Cloudflare để bật luật WAF Rate Limiting (gói Free có 1 luật) và tắt địa chỉ workers.dev.
 - Cloudflare Access (Zero Trust, miễn phí tới 50 người) chặn trước cả trang đăng nhập.
+
+## Chia sẻ và lịch đăng mạng xã hội (đã làm, 13/12/2026)
+- Nút chia sẻ tay: Facebook, Threads, X, Telegram, LinkedIn.
+- Đăng tự động theo lịch: Facebook Page (Graph API v27.0), Threads (đăng chữ 1 bước), Telegram (bot). Bảng `schedules`, cron `*/15 * * * *`, thử lại 3 lần, giới hạn bài/ngày, chỉ bài đã duyệt, `DRY_RUN=1` không đăng thật.
+- Việc sau: tự làm mới token Threads trước 60 ngày (cần chỗ lưu token đã mã hoá), đăng kèm ảnh sản phẩm, Zalo OA, Instagram (cần ảnh).

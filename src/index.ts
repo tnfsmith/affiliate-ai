@@ -1,17 +1,20 @@
 import { runRadar } from "./radar.ts";
 import { runTrack } from "./track.ts";
 import { createDraft } from "./writer.ts";
-import { SETTING_LABELS, dashboard, loginPage, logsPage, offersPage, page, postsPage, reportPage, settingsPage } from "./ui.ts";
-import { cleanSub, nowSec, setSetting } from "./settings.ts";
+import { SETTING_LABELS, dashboard, loginPage, logsPage, offersPage, page, postsPage, reportPage, schedulePage, settingsPage } from "./ui.ts";
+import { PLATFORMS, cancelSchedule, checkConnection, parseSlots, publishDue, schedulePost } from "./social.ts";
+import { cleanSub, logRun, nowSec, setSetting } from "./settings.ts";
 import {
   LIMITS, allow, checkSession, clearFail, harden, lockedFor, makeSession, recordFail, safeEqual, sameOrigin, tooMany,
 } from "./security.ts";
 import type { Env } from "./types.ts";
 
 const COOKIE = "opl_aff";
-const PAGES = new Set(["/", "/offers", "/posts", "/report", "/settings", "/logs"]);
-const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/posts/new", "/offers/hide", "/settings"]);
+const PAGES = new Set(["/", "/offers", "/posts", "/schedule", "/report", "/settings", "/logs"]);
+const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/posts/new", "/offers/hide", "/settings", "/schedule/run", "/social/check"]);
 const SAVE_POST = /^\/posts\/(\d{1,9})\/save$/;
+const POST_ACT = /^\/posts\/(\d{1,9})\/(schedule|publish)$/;
+const CANCEL = /^\/schedule\/(\d{1,9})\/cancel$/;
 
 const redirect = (to: string, flash = "", extra: Record<string, string> = {}) =>
   new Response(null, { status: 303, headers: { location: flash ? `${to}?m=${encodeURIComponent(flash)}` : to, ...extra } });
@@ -38,7 +41,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
   if (path === "/favicon.ico" || path === "/robots.txt") return path === "/robots.txt" ? text("User-agent: *\nDisallow: /\n", 200) : new Response(null, { status: 204 });
 
   // Đường dẫn lạ bị trả 404 ngay, không đọc D1, không tính toán gì thêm.
-  const known = method === "POST" ? ACTIONS.has(path) || SAVE_POST.test(path) : PAGES.has(path);
+  const known = method === "POST" ? ACTIONS.has(path) || SAVE_POST.test(path) || POST_ACT.test(path) || CANCEL.test(path) : PAGES.has(path);
   if (!known) return text("Không tìm thấy", 404);
 
   let form = new FormData();
@@ -80,6 +83,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
       case "/": return page(env, path, "Tổng quan", await dashboard(env), flash, weak);
       case "/offers": return page(env, path, "Sản phẩm", await offersPage(env, (url.searchParams.get("q") ?? "").slice(0, 80)), flash);
       case "/posts": return page(env, path, "Bài chờ duyệt", await postsPage(env), flash);
+      case "/schedule": return page(env, path, "Lịch đăng mạng xã hội", await schedulePage(env), flash);
       case "/report": return page(env, path, "Đơn & hoa hồng", await reportPage(env), flash);
       case "/settings": return page(env, path, "Cài đặt", await settingsPage(env), flash);
       case "/logs": return page(env, path, "Nhật ký", await logsPage(env), flash);
@@ -109,10 +113,41 @@ async function handle(req: Request, env: Env): Promise<Response> {
       .bind(f("body"), status, status, now, Number(m[1])).run();
     return redirect("/posts", `Đã lưu bài #${m[1]}`);
   }
+  const pa = path.match(POST_ACT);
+  if (pa) {
+    const id = Number(pa[1]);
+    const platform = f("platform");
+    if (pa[2] === "schedule") {
+      const r = await schedulePost(env, id, platform, f("when").slice(0, 16), now);
+      return redirect(r.ok ? "/schedule" : "/posts", r.message);
+    }
+    if (!(await cooledDown(env, "publish", now - 50))) return redirect("/posts", "Vừa đăng xong, chờ vài giây rồi bấm lại.");
+    const r = await schedulePost(env, id, platform, "", now);
+    if (!r.ok) return redirect("/posts", r.message);
+    await env.DB.prepare("UPDATE schedules SET run_at=? WHERE post_id=? AND platform=? AND status='pending'").bind(now, id, platform).run();
+    const job = await env.DB.prepare("SELECT id FROM schedules WHERE post_id=? AND platform=? AND status='pending'").bind(id, platform).first<{ id: number }>();
+    return redirect("/schedule", job ? await publishDue(env, now, job.id) : "Không tìm thấy lịch vừa tạo");
+  }
+  const ca = path.match(CANCEL);
+  if (ca) return redirect("/schedule", await cancelSchedule(env, Number(ca[1])));
+  if (path === "/schedule/run") {
+    if (!(await cooledDown(env, "publish", now))) return redirect("/schedule", "Vừa chạy lịch xong, chờ 1 phút rồi bấm lại.");
+    return redirect("/schedule", await publishDue(env, now));
+  }
+  if (path === "/social/check") {
+    if (!(await cooledDown(env, "check", now))) return redirect("/schedule", "Vừa kiểm tra xong, chờ 1 phút rồi bấm lại.");
+    const parts: string[] = [];
+    for (const [k, n] of Object.entries(PLATFORMS)) parts.push(`${n}: ${await checkConnection(env, k)}`);
+    const msg = parts.join(" · ");
+    await logRun(env, "check", true, msg);
+    return redirect("/schedule", msg);
+  }
   if (path === "/settings") {
     for (const [k] of SETTING_LABELS) {
       let v = f(k).slice(0, 1000);
       if (k === "niche") v = cleanSub(v);
+      if (k === "post_slots") v = parseSlots(v).map(([h, mm]) => `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`).join(",") || "09:00,20:00";
+      if (k === "max_per_day") v = String(Math.max(1, Math.min(50, Number(v) || 6)));
       if (k === "channels") v = v.split(",").map(cleanSub).filter(Boolean).join(",");
       await setSetting(env, k, v);
     }
@@ -134,6 +169,7 @@ export default {
 
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     if (event.cron === "30 16 * * *") ctx.waitUntil(runTrack(env));
+    else if (event.cron === "*/15 * * * *") ctx.waitUntil(publishDue(env));
     else ctx.waitUntil(runRadar(env));
   },
 } satisfies ExportedHandler<Env>;

@@ -2,9 +2,10 @@ name = "opl-affiliate"
 main = "src/index.ts"
 compatibility_date = "2024-11-01"
 
-# 2 giờ một lần: quét sản phẩm. 16:30 UTC = 23:30 giờ Việt Nam: kéo báo cáo đơn.
+# 2 giờ một lần: quét sản phẩm. 15 phút một lần: đăng bài đến giờ theo lịch.
+# 16:30 UTC = 23:30 giờ Việt Nam: kéo báo cáo đơn.
 [triggers]
-crons = ["0 */2 * * *", "30 16 * * *"]
+crons = ["0 */2 * * *", "*/15 * * * *", "30 16 * * *"]
 
 [[d1_databases]]
 binding = "DB"
@@ -27,3 +28,7 @@ LLM_MODEL = ""
 #   npx wrangler secret put SHOPEE_APP_ID    (AppId Shopee Affiliate Open API)
 #   npx wrangler secret put SHOPEE_SECRET    (Secret Shopee Affiliate Open API)
 #   npx wrangler secret put LLM_API_KEY      (tuỳ chọn)
+# Mạng xã hội (tuỳ chọn, đặt nền tảng nào thì nền tảng đó đăng tự động được):
+#   FB_PAGE_ID, FB_PAGE_TOKEN                 (Facebook Page, token Page có quyền pages_manage_posts)
+#   THREADS_TOKEN, THREADS_USER_ID            (Threads, token dài hạn 60 ngày, cần làm mới)
+#   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID      (bot là admin của kênh, chat id dạng @tenkenh)
