@@ -76,7 +76,8 @@ aside a:hover .ic2,.out:hover .ic2{transform:scale(1.08)}.ic2 .i{width:18px;heig
 aside a.on{background:color-mix(in srgb,var(--h) 12%,transparent)!important;font-weight:650}
 aside a.on::before{content:"";position:absolute;left:-10px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--h)}
 aside a.on .ic2{color:#fff;background:var(--h);box-shadow:0 4px 12px color-mix(in srgb,var(--h) 45%,transparent)}
-.lbl{flex:1;overflow:hidden;text-overflow:ellipsis}
+.lbl{flex:1;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.cnt{font-size:12px;font-weight:700;min-width:22px;text-align:center;padding:1px 7px;border-radius:999px;background:var(--acc);color:#fff}.cnt.b{background:var(--badf)}
 .foot{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
 .out{font:inherit;cursor:pointer;color:var(--badf)!important}.out .ic2{--h:#ef4444}
 .rz{position:absolute;top:0;right:-3px;width:6px;height:100%;cursor:col-resize;z-index:5}.rz:hover,.rz.on{background:linear-gradient(transparent,#8b5cf6,transparent)}
@@ -137,7 +138,6 @@ code{font-size:13px;word-break:break-all}.day{background:var(--bg);font-weight:6
 html.sbc .lbl,html.sbc .grp,html.sbc .cnt{display:revert}html.sbc aside a,html.sbc .out{justify-content:flex-start;padding:6px 8px}html.sbc aside a[data-n]::after{display:none}
 html.mo aside{transform:none}html.mo #ov{display:block;position:fixed;inset:58px 0 0;z-index:25;background:rgba(10,12,18,.45)}.rz{display:none}.wm small{display:none}
 main{padding:14px 12px 32px}.card{padding:12px}.grid2{grid-template-columns:1fr}}
-aside::-webkit-scrollbar{display:none}aside .grp{display:none}aside a{white-space:nowrap;gap:6px}main{padding:14px 12px 32px}.card{padding:12px}.grid2{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:no-preference){button,.btn,aside a{transition:background .15s}}@media(prefers-reduced-motion:reduce){.mark::before,.wm b{animation:none}}`;
 
 // Script nhỏ (có nonce) để nhớ lựa chọn sáng/tối trước khi vẽ trang, tránh chớp màu.
