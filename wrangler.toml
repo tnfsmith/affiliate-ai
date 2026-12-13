@@ -9,7 +9,7 @@ crons = ["0 */2 * * *", "30 16 * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "opl-affiliate"
-database_id = "THAY_BANG_ID_SAU_KHI_TAO" # npx wrangler d1 create opl-affiliate
+database_id = "9eeb83a9-d17b-477d-a1ed-3cecb85af2b8" # npx wrangler d1 create opl-affiliate
 migrations_dir = "migrations"
 
 [vars]
