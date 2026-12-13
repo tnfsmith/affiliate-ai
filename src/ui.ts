@@ -56,11 +56,11 @@ header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px
 .mark{position:relative;display:inline-flex;width:36px;height:36px;border-radius:11px}
 .mark svg{position:relative;z-index:1;width:100%;height:100%;border-radius:11px}
 .mark::before{content:"";position:absolute;inset:-3px;border-radius:14px;background:conic-gradient(from 0deg,#8b5cf6,#3b82f6,#06b6d4,#ec4899,#8b5cf6);filter:blur(7px);opacity:.6;animation:spin 6s linear infinite}
-.wm{display:flex;flex-direction:column;line-height:1.05;padding-top:4px}
+.wm{display:flex;flex-direction:column;line-height:1.05;padding-top:6px}
 .wm b{font-size:19px;font-weight:800;letter-spacing:-.02em;background:linear-gradient(90deg,#ff7a45,#ee4d2d 25%,#ec4899 50%,#8b5cf6 75%,#ff7a45);background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 6s linear infinite}
 .wm small{font-size:10.5px;font-weight:600;letter-spacing:.2em;text-transform:uppercase;color:var(--mut)}
 .o{position:relative}
-.hat{position:absolute;left:-.2em;top:-.62em;width:.95em;height:.85em;transform:rotate(-16deg);z-index:2;filter:drop-shadow(0 1px 1px rgba(0,0,0,.25))}
+.hat{position:absolute;left:-.16em;top:-.4em;width:1.02em;height:.9em;transform:rotate(-14deg);z-index:2;filter:drop-shadow(0 1px 1px rgba(0,0,0,.25))}
 .snow{position:absolute;inset:-12px -10px -8px -10px;overflow:hidden;pointer-events:none;z-index:3}
 .snow i{position:absolute;top:-6px;width:4px;height:4px;border-radius:50%;background:var(--snow);box-shadow:0 0 5px rgba(160,195,255,.9);opacity:0;animation:fall 5s linear infinite}
 .snow i:nth-child(1){left:6%;animation-duration:5.2s;animation-delay:0s}.snow i:nth-child(2){left:18%;width:3px;height:3px;animation-duration:4.4s;animation-delay:1.3s}
