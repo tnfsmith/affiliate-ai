@@ -2,6 +2,7 @@
 // Đăng tự động: Facebook Page (Graph API), Threads (Threads API), Telegram (Bot API).
 // Các kênh khác (Zalo, TikTok, web...) dùng nút chia sẻ thủ công trên trang Bài.
 import { getSettings, logRun, nowSec } from "./settings.ts";
+import { listAccounts, pageToken } from "./oauth.ts";
 import type { Env } from "./types.ts";
 
 export const FB_GRAPH = "https://graph.facebook.com/v27.0";
@@ -9,7 +10,23 @@ export const THREADS_GRAPH = "https://graph.threads.com/v1.0";
 export const TG_API = "https://api.telegram.org";
 
 export const PLATFORMS: Record<string, string> = { fb: "Facebook Page", th: "Threads", tg: "Telegram" };
-export const isPlatform = (p: string) => Object.hasOwn(PLATFORMS, p);
+const FBP = /^fbp:(\d{1,9})$/;
+export const isPlatform = (p: string) => Object.hasOwn(PLATFORMS, p) || FBP.test(p);
+
+/** Tên hiển thị cho mọi nền tảng, gồm cả Page Facebook đã đăng nhập (fbp:id). */
+export async function labelMap(env: Env): Promise<Record<string, string>> {
+  const m: Record<string, string> = { ...PLATFORMS, fb: "Facebook Page (khoá đặt tay)" };
+  for (const a of await listAccounts(env, "fb")) m[`fbp:${a.id}`] = `Facebook: ${a.name}`;
+  return m;
+}
+
+/** Nơi có thể chọn khi lên lịch: Page đã bật "Dùng để đăng", rồi Facebook đặt tay, Threads, Telegram. */
+export async function targets(env: Env): Promise<{ key: string; label: string; ready: boolean }[]> {
+  const out = (await listAccounts(env, "fb")).filter((a) => a.selected).map((a) => ({ key: `fbp:${a.id}`, label: `Facebook: ${a.name}`, ready: true }));
+  if (configured(env, "fb") || !out.length) out.push({ key: "fb", label: "Facebook Page (khoá đặt tay)", ready: configured(env, "fb") });
+  for (const k of ["th", "tg"]) out.push({ key: k, label: PLATFORMS[k], ready: configured(env, k) });
+  return out;
+}
 
 const VN = 7 * 3600;
 const MAX_PER_RUN = 5;
@@ -128,12 +145,14 @@ async function takenTimes(env: Env, platform: string): Promise<number[]> {
 export async function schedulePost(env: Env, postId: number, platform: string, when: string, now = nowSec()) {
   await ensureScheduleTable(env);
   if (!isPlatform(platform)) return { ok: false, message: "Nền tảng không hỗ trợ đăng tự động" };
+  const target = (await targets(env)).find((t) => t.key === platform);
+  if (!target) return { ok: false, message: "Page này chưa bật \"Dùng để đăng\" ở trang Mạng XH" };
   const post = await env.DB.prepare("SELECT id, status FROM posts WHERE id=?").bind(postId).first<{ id: number; status: string }>();
   if (!post) return { ok: false, message: "Không thấy bài" };
   if (post.status !== "approved" && post.status !== "posted") return { ok: false, message: "Chỉ lên lịch được bài đã duyệt" };
   const dup = await env.DB.prepare("SELECT id FROM schedules WHERE post_id=? AND platform=? AND status IN ('pending','running','done')")
     .bind(postId, platform).first();
-  if (dup) return { ok: false, message: `Bài #${postId} đã có lịch hoặc đã đăng lên ${PLATFORMS[platform]}` };
+  if (dup) return { ok: false, message: `Bài #${postId} đã có lịch hoặc đã đăng lên ${target.label}` };
   let runAt: number;
   if (when) {
     const t = parseVnLocal(when);
@@ -146,7 +165,7 @@ export async function schedulePost(env: Env, postId: number, platform: string, w
   }
   await env.DB.prepare("INSERT INTO schedules(post_id, platform, run_at, created_at) VALUES(?,?,?,?)")
     .bind(postId, platform, runAt, now).run();
-  return { ok: true, message: `Đã lên lịch bài #${postId} lên ${PLATFORMS[platform]}`, runAt };
+  return { ok: true, message: `Đã lên lịch bài #${postId} lên ${target.label}`, runAt };
 }
 
 export async function cancelSchedule(env: Env, id: number) {
@@ -171,9 +190,13 @@ function apiError(j: any, status: number): Error {
 }
 
 export async function publishFacebook(env: Env, text: string, link: string): Promise<PublishResult> {
-  const params = new URLSearchParams({ message: text, access_token: env.FB_PAGE_TOKEN! });
+  return publishFacebookPage(env.FB_PAGE_ID!, env.FB_PAGE_TOKEN!, text, link);
+}
+
+export async function publishFacebookPage(pageId: string, token: string, text: string, link: string): Promise<PublishResult> {
+  const params = new URLSearchParams({ message: text, access_token: token });
   if (link) params.set("link", link);
-  const res = await fetch(`${FB_GRAPH}/${encodeURIComponent(env.FB_PAGE_ID!)}/feed`, { method: "POST", body: params });
+  const res = await fetch(`${FB_GRAPH}/${encodeURIComponent(pageId)}/feed`, { method: "POST", body: params });
   const j = await readJson(res);
   if (!res.ok || j.error || !j.id) throw apiError(j, res.status);
   return { id: String(j.id), url: `https://www.facebook.com/${j.id}` };
@@ -213,12 +236,31 @@ export async function publishTelegram(env: Env, text: string): Promise<PublishRe
 export async function publishTo(env: Env, platform: string, post: PostRow): Promise<PublishResult> {
   const link = post.short_link ?? "";
   if (platform === "fb") return publishFacebook(env, post.body, link);
+  const m = platform.match(FBP);
+  if (m) {
+    const pg = await pageToken(env, Number(m[1]));
+    if (!pg) throw new Error("Không đọc được token Page, vào trang Mạng XH đăng nhập Facebook lại");
+    return publishFacebookPage(pg.extId, pg.token, post.body, link);
+  }
   if (platform === "th") return publishThreads(env, post.body, link);
   if (platform === "tg") return publishTelegram(env, post.body);
   throw new Error("Nền tảng không hỗ trợ");
 }
 
 /** Gọi thử 1 API chỉ đọc để biết khoá còn dùng được (không đăng gì). */
+export async function checkPage(env: Env, id: number): Promise<string> {
+  const pg = await pageToken(env, id);
+  if (!pg) return "Không đọc được token, đăng nhập Facebook lại";
+  try {
+    const r = await fetch(`${FB_GRAPH}/${encodeURIComponent(pg.extId)}?fields=name&access_token=${encodeURIComponent(pg.token)}`);
+    const j = await readJson(r);
+    if (!r.ok || j.error) throw apiError(j, r.status);
+    return "Kết nối được";
+  } catch (e) {
+    return `Lỗi: ${redact(env, (e as Error).message)}`;
+  }
+}
+
 export async function checkConnection(env: Env, p: string): Promise<string> {
   if (!configured(env, p)) return `Chưa đặt ${missingKeys[p]}`;
   try {
@@ -280,9 +322,9 @@ export async function publishDue(env: Env, now = nowSec(), onlyId?: number): Pro
       done++;
       continue;
     }
-    if (!configured(env, job.platform)) {
+    if (!FBP.test(job.platform) && !configured(env, job.platform)) {
       await env.DB.prepare("UPDATE schedules SET status='failed', last_error=? WHERE id=?")
-        .bind(`Chưa đặt ${missingKeys[job.platform]}`, job.id).run();
+        .bind(`Chưa đặt ${missingKeys[job.platform] ?? "khoá"}`, job.id).run();
       failed++;
       continue;
     }

@@ -66,6 +66,14 @@ Kế hoạch đăng nhập bằng tài khoản xem ở [PLAN.md](PLAN.md).
 - **Telegram**: `TELEGRAM_BOT_TOKEN` (tạo bằng @BotFather), `TELEGRAM_CHAT_ID` (vd `@tenkenh`, bot phải là admin của kênh).
 Sau khi đặt khoá: vào "Lịch đăng" → "Kiểm tra kết nối", thử vài bài với `DRY_RUN=1`, ổn rồi đổi `DRY_RUN` thành `0`. Cron cần có `*/15 * * * *` (Settings → Trigger events).
 
+### Đăng nhập Facebook và YouTube ngay trong trang quản trị (trang "Mạng XH")
+Các khoá đã có sẵn trên Cloudflare với giá trị tạm `CHUA_DAT` (ứng dụng coi là chưa đặt). Anh chỉ cần bấm vào từng Secret, sửa giá trị thật.
+- **Facebook**: tạo app ở developers.facebook.com (loại Business), thêm sản phẩm Facebook Login, ở "Valid OAuth Redirect URIs" điền
+  `https://opl-affiliate.xomtroprocd.workers.dev/oauth/fb/callback`. Đặt `FB_APP_ID`, `FB_APP_SECRET`. Vào "Mạng XH" → "Đăng nhập Facebook", chọn các Page, rồi bấm "Dùng để đăng" ở Page muốn lên lịch. Muốn đăng cho người ngoài app thì app cần qua App Review cho `pages_manage_posts`.
+- **YouTube**: ở Google Cloud Console bật YouTube Data API v3, tạo OAuth client loại Web application, Authorized redirect URI
+  `https://opl-affiliate.xomtroprocd.workers.dev/oauth/yt/callback`. Đặt `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. API YouTube chỉ cho tải video lên, không đăng bài chữ, nên kênh được lưu để dùng khi có video.
+- Token được mã hoá (AES-GCM) rồi mới lưu vào D1, khoá suy ra từ `ADMIN_TOKEN`. Đổi `ADMIN_TOKEN` thì bấm đăng nhập Facebook/YouTube lại.
+
 ## Giới hạn gói Free
 10ms CPU mỗi lần chạy, 100.000 request/ngày, D1 5 triệu lượt đọc/ngày. Nếu quét nhiều từ khoá bị quá thời gian, giảm `per_run` hoặc dùng gói Paid $5/tháng.
 

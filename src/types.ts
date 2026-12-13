@@ -16,6 +16,11 @@ export interface Env {
   THREADS_TOKEN?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
+  // Đăng nhập Facebook / YouTube từ trang Mạng XH
+  FB_APP_ID?: string;
+  FB_APP_SECRET?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 }
 
 export interface ProductOffer {

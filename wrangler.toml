@@ -33,3 +33,6 @@ SHOPEE_AFF_ENDPOINT = "https://open-api.affiliate.shopee.vn/graphql"
 #   FB_PAGE_ID, FB_PAGE_TOKEN                 (Facebook Page, token Page có quyền pages_manage_posts)
 #   THREADS_TOKEN, THREADS_USER_ID            (Threads, token dài hạn 60 ngày, cần làm mới)
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID      (bot là admin của kênh, chat id dạng @tenkenh)
+#   FB_APP_ID, FB_APP_SECRET                  (Meta app, để bấm "Đăng nhập Facebook" ở trang Mạng XH và lấy Page)
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET    (Google OAuth client, để bấm "Đăng nhập YouTube")
+# Khoá nào có giá trị CHUA_DAT thì ứng dụng coi như chưa đặt. Sửa giá trị thật trên dashboard là dùng được ngay.

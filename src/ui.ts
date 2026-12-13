@@ -2,14 +2,16 @@
 import { vnd } from "./writer.ts";
 import { getSettings, isMock, vnDate } from "./settings.ts";
 import { csp, nonce } from "./security.ts";
-import { PLATFORMS, configured, ensureScheduleTable, missingKeys, shareLinks } from "./social.ts";
+import { PLATFORMS, configured, ensureScheduleTable, labelMap, missingKeys, shareLinks, targets } from "./social.ts";
+import { OAUTH_NAMES, type OAuthPlatform, listAccounts, oauthKeys, oauthReady, redirectUri } from "./oauth.ts";
+import { SECRET_KEYS, isUnset } from "./keys.ts";
 import type { Env } from "./types.ts";
 
 export const esc = (v: unknown) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const NAV: [string, string][] = [
-  ["/", "Tổng quan"], ["/offers", "Sản phẩm"], ["/posts", "Bài chờ duyệt"], ["/schedule", "Lịch đăng"],
+  ["/", "Tổng quan"], ["/offers", "Sản phẩm"], ["/posts", "Bài chờ duyệt"], ["/schedule", "Lịch đăng"], ["/social", "Mạng XH"],
   ["/report", "Đơn & hoa hồng"], ["/settings", "Cài đặt"], ["/logs", "Nhật ký"],
 ];
 
@@ -51,6 +53,8 @@ form{margin:0}form.inline{display:inline-block;margin:0 4px 4px 0}
 .sh{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.sh a{font-size:13px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--fg)}.sh a:hover{background:var(--bg)}
 select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 8px;min-height:34px}
 .row input[type=datetime-local]{flex:0 1 220px;min-width:0}
+.btn{display:inline-block;background:var(--acc);color:#fff;border-radius:8px;padding:6px 12px;text-decoration:none;margin-bottom:8px}.btn:hover{background:var(--acc2)}
+details{margin-top:8px}code{font-size:13px;word-break:break-all}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:var(--soft);color:var(--acc)}
 @media(max-width:680px){.bar{flex-wrap:wrap}nav{order:3;flex-basis:100%}main{padding:12px}.card{padding:12px}}
 @media(prefers-reduced-motion:no-preference){button,nav a{transition:background .15s}}`;
@@ -137,10 +141,10 @@ export async function postsPage(env: Env) {
      WHERE p.status IN ('draft','approved','posted') ORDER BY CASE p.status WHEN 'draft' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, p.id DESC LIMIT 100`,
   ).all<any>();
   if (!results?.length) return `<div class="card">Chưa có bài. Vào <a href="/offers">Sản phẩm</a> và bấm tên kênh để tạo bài nháp.</div>`;
-  const plats = Object.entries(PLATFORMS);
+  const plats = await targets(env);
   return results.map((p) => {
     const share = shareLinks(p.body ?? "", p.short_link ?? "").map(([n, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(n)}</a>`).join("");
-    const opts = plats.map(([k, n]) => `<option value="${k}"${k === p.channel ? " selected" : ""}>${esc(n)}${configured(env, k) ? "" : " (chưa có khoá)"}</option>`).join("");
+    const opts = plats.map((t) => `<option value="${esc(t.key)}"${t.key === p.channel ? " selected" : ""}>${esc(t.label)}${t.ready ? "" : " (chưa có khoá)"}</option>`).join("");
     const sched = p.status === "approved" || p.status === "posted" ? `<form method="post" action="/posts/${p.id}/schedule" class="row" style="margin-top:8px">
 <select name="platform" aria-label="Nền tảng">${opts}</select><input type="datetime-local" name="when" aria-label="Giờ đăng (giờ Việt Nam)">
 <button>Lên lịch</button><button class="g" formaction="/posts/${p.id}/publish">Đăng ngay</button></form>
@@ -163,18 +167,20 @@ export async function schedulePage(env: Env) {
   const q = (sql: string) => env.DB.prepare(sql).all<any>();
   const { results: up } = await q(`SELECT s.*, p.body FROM schedules s LEFT JOIN posts p ON p.id=s.post_id WHERE s.status IN ('pending','running') ORDER BY s.run_at LIMIT 100`);
   const { results: past } = await q(`SELECT s.* FROM schedules s WHERE s.status NOT IN ('pending','running') ORDER BY COALESCE(s.done_at, s.run_at) DESC LIMIT 50`);
-  const st = Object.entries(PLATFORMS).map(([k, n]) => `<tr><td>${esc(n)}</td><td>${configured(env, k) ? "Đã có khoá" : `<small>Thiếu ${esc(missingKeys[k])}</small>`}</td></tr>`).join("");
+  const names = await labelMap(env);
+  const st = (await targets(env)).map((t) => `<tr><td>${esc(t.label)}</td><td>${t.ready ? "Sẵn sàng" : `<small>Thiếu ${esc(missingKeys[t.key] ?? "khoá")}</small>`}</td></tr>`).join("");
   const dry = env.DRY_RUN !== "0" ? `<div class="warn">Đang ở chế độ thử (DRY_RUN=1): lịch vẫn chạy nhưng không đăng thật. Khi đã kiểm tra kết nối ổn, đổi biến DRY_RUN thành "0".</div>` : "";
   return `${dry}<div class="card"><div class="row" style="justify-content:space-between"><b>Kết nối mạng xã hội</b>
 <div class="row"><form method="post" action="/social/check"><button class="g">Kiểm tra kết nối</button></form>
 <form method="post" action="/schedule/run"><button>Chạy lịch đến giờ</button></form></div></div>
 <div class="tw"><table style="min-width:0">${st}</table></div>
+<small>Đăng nhập Facebook để chọn Page ở trang <a href="/social">Mạng XH</a>.</small><br>
 <small>Khung giờ đăng: ${esc(s.post_slots || "09:00,20:00")} · tối đa ${esc(s.max_per_day || "6")} bài/ngày mỗi nền tảng (sửa ở <a href="/settings">Cài đặt</a>).</small></div>
 <div class="card"><b>Sắp đăng</b><div class="tw"><table><tr><th>Lúc (giờ VN)</th><th>Nền tảng</th><th>Bài</th><th>Ghi chú</th><th></th></tr>${(up ?? []).map((r) =>
-  `<tr><td>${esc(vnDate(r.run_at))}</td><td>${esc(PLATFORMS[r.platform] ?? r.platform)}</td><td>#${r.post_id} <small>${esc(String(r.body ?? "").slice(0, 60))}</small></td><td><small>${esc(r.last_error ?? "")}</small></td>
+  `<tr><td>${esc(vnDate(r.run_at))}</td><td>${esc(names[r.platform] ?? r.platform)}</td><td>#${r.post_id} <small>${esc(String(r.body ?? "").slice(0, 60))}</small></td><td><small>${esc(r.last_error ?? "")}</small></td>
 <td>${r.status === "pending" ? `<form method="post" action="/schedule/${r.id}/cancel"><button class="g">Huỷ</button></form>` : "đang đăng"}</td></tr>`).join("") || `<tr><td colspan="5"><small>Chưa có lịch. Duyệt bài ở <a href="/posts">Bài chờ duyệt</a> rồi bấm Lên lịch.</small></td></tr>`}</table></div></div>
 <div class="card"><b>Đã chạy</b><div class="tw"><table><tr><th>Lúc</th><th>Nền tảng</th><th>Bài</th><th>Kết quả</th></tr>${(past ?? []).map((r) =>
-  `<tr><td>${esc(vnDate(r.done_at ?? r.run_at))}</td><td>${esc(PLATFORMS[r.platform] ?? r.platform)}</td><td>#${r.post_id}</td><td>${r.status === "done" ? "✅ " : r.status === "failed" ? "❌ " : ""}${esc(r.status)}${r.external_url ? ` · <a href="${esc(r.external_url)}" target="_blank" rel="noopener noreferrer">xem bài</a>` : ""}<br><small>${esc(r.last_error ?? "")}</small></td></tr>`).join("")}</table></div></div>`;
+  `<tr><td>${esc(vnDate(r.done_at ?? r.run_at))}</td><td>${esc(names[r.platform] ?? r.platform)}</td><td>#${r.post_id}</td><td>${r.status === "done" ? "✅ " : r.status === "failed" ? "❌ " : ""}${esc(r.status)}${r.external_url ? ` · <a href="${esc(r.external_url)}" target="_blank" rel="noopener noreferrer">xem bài</a>` : ""}<br><small>${esc(r.last_error ?? "")}</small></td></tr>`).join("")}</table></div></div>`;
 }
 
 export async function reportPage(env: Env, days = 30) {
@@ -204,10 +210,50 @@ export async function settingsPage(env: Env) {
   return `<form method="post" action="/settings" class="card">${SETTING_LABELS.map(([k, label]) =>
     `<label>${esc(label)}<input name="${k}" value="${esc(s[k])}"></label>`).join("")}
 <button>Lưu cài đặt</button></form>
-<div class="card"><small>Khoá bí mật (ADMIN_TOKEN, SHOPEE_APP_ID, SHOPEE_SECRET, LLM_API_KEY, FB_PAGE_ID, FB_PAGE_TOKEN, THREADS_TOKEN, THREADS_USER_ID, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID) không hiện ở đây. Anh đặt ở Cloudflare: Worker → Settings → Variables and secrets → Add, chọn loại Secret (hoặc <code>npx wrangler secret put TÊN</code>).</small></div>`;
+${keysCard(env)}`;
 }
 
 export async function logsPage(env: Env) {
   const { results } = await env.DB.prepare("SELECT * FROM runs ORDER BY id DESC LIMIT 100").all<any>();
   return `<div class="card">${runsTable(results ?? [])}</div>`;
+}
+
+/** Bảng tên khoá trên Cloudflare: chỉ cho biết đã đặt hay chưa, không bao giờ hiện giá trị. */
+export function keysCard(env: Env) {
+  const raw = env as unknown as Record<string, unknown>;
+  const rows = SECRET_KEYS.map(([k, d]) => `<tr><td><code>${k}</code></td><td>${isUnset(raw[k]) ? `<small>Chưa đặt</small>` : "Đã đặt"}</td><td><small>${esc(d)}</small></td></tr>`).join("");
+  return `<div class="card"><b>Khoá trên Cloudflare</b><div class="tw"><table><tr><th>Tên</th><th>Trạng thái</th><th>Dùng để</th></tr>
+<tr><td><code>ADMIN_TOKEN</code></td><td>${isUnset(raw.ADMIN_TOKEN) ? "<small>Chưa đặt</small>" : "Đã đặt"}</td><td><small>Mã đăng nhập trang này</small></td></tr>${rows}</table></div>
+<small>Giá trị khoá không bao giờ hiện ở đây. Điền giá trị thật ở Cloudflare: Worker → Settings → Variables and secrets → bấm sửa khoá (loại Secret), hoặc <code>npx wrangler secret put TÊN</code>. Khoá có giá trị tạm <code>CHUA_DAT</code> được coi như chưa đặt.</small></div>`;
+}
+
+const accRows = (p: OAuthPlatform, rows: Awaited<ReturnType<typeof listAccounts>>) => rows.length
+  ? `<div class="tw"><table style="min-width:0"><tr><th>${p === "fb" ? "Page" : "Kênh"}</th><th>Cập nhật</th><th></th></tr>${rows.map((a) => `<tr><td>${esc(a.name)}<br><small>ID ${esc(a.ext_id)}</small>${p === "fb" && a.selected ? ' <span class="tag">dùng để đăng</span>' : ""}</td>
+<td><small>${esc(vnDate(a.updated_at))}</small></td><td>${p === "fb" ? `<form method="post" action="/social/acc/${a.id}/toggle" class="inline"><button${a.selected ? ' class="g"' : ""}>${a.selected ? "Bỏ chọn" : "Dùng để đăng"}</button></form>` : ""}
+<form method="post" action="/social/acc/${a.id}/remove" class="inline"><button class="g">Gỡ</button></form></td></tr>`).join("")}</table></div>`
+  : `<p><small>Chưa kết nối.</small></p>`;
+
+export async function socialPage(env: Env, origin: string) {
+  const card = async (p: OAuthPlatform, intro: string, extra: string) => {
+    const rows = await listAccounts(env, p);
+    const btn = oauthReady(env, p)
+      ? `<a class="btn" href="/oauth/${p}/start">${rows.length ? "Đăng nhập lại / thêm" : "Đăng nhập"} ${OAUTH_NAMES[p]}</a>`
+      : `<div class="warn">Chưa đặt ${esc(oauthKeys[p])} trên Cloudflare nên chưa đăng nhập được.</div>`;
+    return `<div class="card"><b>${OAUTH_NAMES[p]}</b><p><small>${intro}</small></p>${btn}${accRows(p, rows)}
+<details><summary><small>Cách tạo app ${OAUTH_NAMES[p]}</small></summary><small>${extra}<br>Redirect URI cần khai báo: <code>${esc(redirectUri(origin, p))}</code></small></details></div>`;
+  };
+  const fb = await card("fb", "Đăng nhập tài khoản Facebook, ứng dụng lấy danh sách Page anh quản lý. Bật \"Dùng để đăng\" cho Page nào thì Page đó xuất hiện khi lên lịch bài.",
+    "Vào developers.facebook.com → My Apps → Create App (loại Business) → thêm sản phẩm Facebook Login for Business → Settings: dán Redirect URI bên dưới vào Valid OAuth Redirect URIs. Lấy App ID và App Secret ở App settings → Basic, đặt vào FB_APP_ID và FB_APP_SECRET. Quyền cần: pages_show_list, pages_manage_posts, pages_read_engagement (để app ở chế độ Development thì chỉ tài khoản quản trị app đăng nhập được, đủ cho anh dùng).");
+  const yt = await card("yt", "Đăng nhập tài khoản Google để lấy kênh YouTube. Lưu ý: API YouTube chỉ cho tải video lên, không đăng bài chữ hay link như Facebook, nên kênh được lưu sẵn để dùng khi ứng dụng có video.",
+    "Vào console.cloud.google.com → tạo project → APIs & Services → bật YouTube Data API v3 → OAuth consent screen (External, thêm email của anh vào Test users) → Credentials → Create OAuth client ID loại Web application, dán Redirect URI bên dưới. Đặt Client ID và Client Secret vào GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET.");
+  const other = (["th", "tg"] as const).map((k) => `<tr><td>${esc(PLATFORMS[k])}</td><td>${configured(env, k) ? "Đã có khoá" : `<small>Thiếu ${esc(missingKeys[k])}</small>`}</td></tr>`).join("");
+  return `${fb}${yt}<div class="card"><b>Threads và Telegram</b><p><small>Hai nền tảng này dùng khoá đặt trên Cloudflare.</small></p><div class="tw"><table style="min-width:0">${other}</table></div></div>${keysCard(env)}`;
+}
+
+/** Trang chuyển tiếp sau khi Facebook/Google trả về (để cookie đăng nhập được gửi lại). */
+export function bouncePage(msg: string) {
+  const n = nonce();
+  const to = `/social?m=${encodeURIComponent(msg)}`;
+  return html(`${head("Đang quay lại", n).replace("</head>", `<meta http-equiv="refresh" content="0;url=${esc(to)}"></head>`)}<body><main class="lg"><div class="card">
+<p>${esc(msg)}</p><p><a href="${esc(to)}">Quay lại trang Mạng XH</a></p></div></main></body></html>`, n);
 }

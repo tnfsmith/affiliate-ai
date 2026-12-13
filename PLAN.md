@@ -36,3 +36,10 @@ Yêu cầu của anh Thái (13/12/2026), giữ nguyên văn:
 - `keep_vars = true`; DRY_RUN, MOCK, LLM_* do dashboard quản lý, không nằm trong wrangler.toml.
 - GitHub Actions chỉ kiểm tra (typecheck, test).
 - Đã nối repo tnfsmith/affiliate-ai với Worker opl-affiliate trong Cloudflare (Settings → Builds), tắt Preview builds.
+
+## Mạng XH: đăng nhập Facebook/YouTube, khoá tạm (13/12/2026)
+- Trang "Mạng XH": đăng nhập Facebook lấy danh sách Page, đăng nhập YouTube lấy kênh, lưu D1 (bảng social_accounts, token mã hoá).
+- Page được bật "Dùng để đăng" hiện ở ô chọn nền tảng khi lên lịch.
+- Các Secret có sẵn giá trị `CHUA_DAT`, anh sửa thành giá trị thật sau khi đăng ký xong.
+- Để sau: đăng video lên YouTube khi có nguồn video.
+

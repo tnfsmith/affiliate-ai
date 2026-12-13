@@ -1,8 +1,10 @@
 import { runRadar } from "./radar.ts";
 import { runTrack } from "./track.ts";
 import { createDraft } from "./writer.ts";
-import { SETTING_LABELS, dashboard, loginPage, logsPage, offersPage, page, postsPage, reportPage, schedulePage, settingsPage } from "./ui.ts";
-import { PLATFORMS, cancelSchedule, checkConnection, parseSlots, publishDue, schedulePost } from "./social.ts";
+import { SETTING_LABELS, bouncePage, dashboard, loginPage, logsPage, offersPage, page, postsPage, reportPage, schedulePage, settingsPage, socialPage } from "./ui.ts";
+import { PLATFORMS, cancelSchedule, checkConnection, checkPage, parseSlots, publishDue, schedulePost } from "./social.ts";
+import { type OAuthPlatform, finishFacebook, finishYouTube, listAccounts, oauthKeys, oauthReady, removeAccount, startUrl, takeState, toggleAccount } from "./oauth.ts";
+import { withRealKeys } from "./keys.ts";
 import { cleanSub, logRun, nowSec, setSetting } from "./settings.ts";
 import {
   LIMITS, allow, checkSession, clearFail, harden, lockedFor, makeSession, recordFail, safeEqual, sameOrigin, tooMany,
@@ -10,11 +12,13 @@ import {
 import type { Env } from "./types.ts";
 
 const COOKIE = "opl_aff";
-const PAGES = new Set(["/", "/offers", "/posts", "/schedule", "/report", "/settings", "/logs"]);
+const PAGES = new Set(["/", "/offers", "/posts", "/schedule", "/social", "/report", "/settings", "/logs", "/oauth/fb/start", "/oauth/yt/start", "/oauth/fb/callback", "/oauth/yt/callback"]);
 const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/posts/new", "/offers/hide", "/settings", "/schedule/run", "/social/check"]);
 const SAVE_POST = /^\/posts\/(\d{1,9})\/save$/;
 const POST_ACT = /^\/posts\/(\d{1,9})\/(schedule|publish)$/;
 const CANCEL = /^\/schedule\/(\d{1,9})\/cancel$/;
+const ACC = /^\/social\/acc\/(\d{1,9})\/(toggle|remove)$/;
+const CALLBACK = /^\/oauth\/(fb|yt)\/callback$/;
 
 const redirect = (to: string, flash = "", extra: Record<string, string> = {}) =>
   new Response(null, { status: 303, headers: { location: flash ? `${to}?m=${encodeURIComponent(flash)}` : to, ...extra } });
@@ -41,7 +45,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
   if (path === "/favicon.ico" || path === "/robots.txt") return path === "/robots.txt" ? text("User-agent: *\nDisallow: /\n", 200) : new Response(null, { status: 204 });
 
   // Đường dẫn lạ bị trả 404 ngay, không đọc D1, không tính toán gì thêm.
-  const known = method === "POST" ? ACTIONS.has(path) || SAVE_POST.test(path) || POST_ACT.test(path) || CANCEL.test(path) : PAGES.has(path);
+  const known = method === "POST" ? ACTIONS.has(path) || SAVE_POST.test(path) || POST_ACT.test(path) || CANCEL.test(path) || ACC.test(path) : PAGES.has(path);
   if (!known) return text("Không tìm thấy", 404);
 
   let form = new FormData();
@@ -70,6 +74,26 @@ async function handle(req: Request, env: Env): Promise<Response> {
     return redirect("/", "", { "set-cookie": `${COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${LIMITS.sessionSec}${secure}` });
   }
 
+  // Facebook/Google chuyển về đây. Không có cookie (SameSite=Strict) nên xác thực bằng state dùng 1 lần do phiên quản trị tạo.
+  const cb = method === "GET" ? path.match(CALLBACK) : null;
+  if (cb) {
+    const p = cb[1] as OAuthPlatform;
+    if (!allow(`o:${ip}`, 10, 60, now)) return tooMany(60);
+    if (!env.ADMIN_TOKEN || !oauthReady(env, p)) return bouncePage(`Chưa đặt ${oauthKeys[p]}.`);
+    if (!(await takeState(env, (url.searchParams.get("state") ?? "").slice(0, 80), p, now))) return bouncePage("Phiên đăng nhập đã hết hạn hoặc không hợp lệ, bấm đăng nhập lại.");
+    const code = (url.searchParams.get("code") ?? "").slice(0, 2000);
+    if (!code) return bouncePage(url.searchParams.get("error") === "access_denied" ? "Anh đã huỷ đăng nhập." : "Không nhận được mã đăng nhập, thử lại.");
+    try {
+      const msg = p === "fb" ? await finishFacebook(env, code, url.origin, now) : await finishYouTube(env, code, url.origin, now);
+      await logRun(env, `oauth-${p}`, true, msg);
+      return bouncePage(msg);
+    } catch (e) {
+      const msg = (e as Error).message.slice(0, 300);
+      await logRun(env, `oauth-${p}`, false, msg);
+      return bouncePage(msg);
+    }
+  }
+
   if (!(await checkSession(env.ADMIN_TOKEN, req.headers.get("cookie") ?? "", COOKIE, now))) {
     if (method === "POST" && path !== "/logout") return redirect("/");
     return loginPage(env.ADMIN_TOKEN ? "" : "Chưa đặt ADMIN_TOKEN cho Worker.", env.ADMIN_TOKEN ? 200 : 503);
@@ -84,6 +108,14 @@ async function handle(req: Request, env: Env): Promise<Response> {
       case "/offers": return page(env, path, "Sản phẩm", await offersPage(env, (url.searchParams.get("q") ?? "").slice(0, 80)), flash);
       case "/posts": return page(env, path, "Bài chờ duyệt", await postsPage(env), flash);
       case "/schedule": return page(env, path, "Lịch đăng mạng xã hội", await schedulePage(env), flash);
+      case "/social": return page(env, path, "Mạng xã hội", await socialPage(env, url.origin), flash);
+      case "/oauth/fb/start":
+      case "/oauth/yt/start": {
+        const p = path.split("/")[2] as OAuthPlatform;
+        if (!oauthReady(env, p)) return redirect("/social", `Chưa đặt ${oauthKeys[p]} trên Cloudflare.`);
+        if (!allow(`os:${ip}`, 10, 60, now)) return tooMany(60);
+        return new Response(null, { status: 302, headers: { location: await startUrl(env, p, url.origin, now) } });
+      }
       case "/report": return page(env, path, "Đơn & hoa hồng", await reportPage(env), flash);
       case "/settings": return page(env, path, "Cài đặt", await settingsPage(env), flash);
       case "/logs": return page(env, path, "Nhật ký", await logsPage(env), flash);
@@ -128,6 +160,8 @@ async function handle(req: Request, env: Env): Promise<Response> {
     const job = await env.DB.prepare("SELECT id FROM schedules WHERE post_id=? AND platform=? AND status='pending'").bind(id, platform).first<{ id: number }>();
     return redirect("/schedule", job ? await publishDue(env, now, job.id) : "Không tìm thấy lịch vừa tạo");
   }
+  const ac = path.match(ACC);
+  if (ac) return redirect("/social", ac[2] === "toggle" ? await toggleAccount(env, Number(ac[1])) : await removeAccount(env, Number(ac[1])));
   const ca = path.match(CANCEL);
   if (ca) return redirect("/schedule", await cancelSchedule(env, Number(ca[1])));
   if (path === "/schedule/run") {
@@ -137,6 +171,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
   if (path === "/social/check") {
     if (!(await cooledDown(env, "check", now))) return redirect("/schedule", "Vừa kiểm tra xong, chờ 1 phút rồi bấm lại.");
     const parts: string[] = [];
+    for (const a of (await listAccounts(env, "fb")).filter((x) => x.selected)) parts.push(`Facebook ${a.name}: ${await checkPage(env, a.id)}`);
     for (const [k, n] of Object.entries(PLATFORMS)) parts.push(`${n}: ${await checkConnection(env, k)}`);
     const msg = parts.join(" · ");
     await logRun(env, "check", true, msg);
@@ -160,14 +195,15 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const https = new URL(req.url).protocol === "https:";
     try {
-      return harden(await handle(req, env), https);
+      return harden(await handle(req, withRealKeys(env)), https);
     } catch (e) {
       console.error("request failed", (e as Error).message);
       return harden(text("Lỗi máy chủ", 500), https);
     }
   },
 
-  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+  async scheduled(event: ScheduledController, rawEnv: Env, ctx: ExecutionContext) {
+    const env = withRealKeys(rawEnv);
     if (event.cron === "30 16 * * *") ctx.waitUntil(runTrack(env));
     else if (event.cron === "*/15 * * * *") ctx.waitUntil(publishDue(env));
     else ctx.waitUntil(runRadar(env));
