@@ -20,7 +20,15 @@ npm run db:local
 npm run dev        # mở http://localhost:8787
 ```
 
-## Triển khai lên Cloudflare của anh
+## Tự deploy bằng GitHub Actions (khuyên dùng)
+Mỗi lần đẩy mã lên nhánh main, GitHub tự kiểm tra, tạo D1 nếu chưa có, tạo bảng và deploy.
+Anh chỉ cần đặt 3 secret trong repo: Settings → Secrets and variables → Actions → New repository secret.
+- `CLOUDFLARE_API_TOKEN`: tạo ở dash.cloudflare.com → My Profile → API Tokens → Create Token → mẫu "Edit Cloudflare Workers", thêm quyền Account · D1 · Edit.
+- `CLOUDFLARE_ACCOUNT_ID`: lấy ở trang Workers & Pages, cột bên phải.
+- `ADMIN_TOKEN`: mã anh tự đặt để vào trang quản lý.
+Rồi vào tab Actions → "Deploy lên Cloudflare" → Run workflow. Nếu tài khoản chưa có tên miền workers.dev, mở Workers & Pages một lần để Cloudflare tạo.
+
+## Triển khai bằng tay trên máy anh
 ```bash
 npx wrangler login                      # đăng nhập Cloudflare trên trình duyệt
 npx wrangler d1 create opl-affiliate    # chép database_id vào wrangler.toml
