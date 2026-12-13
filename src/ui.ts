@@ -51,7 +51,7 @@ header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px 
 .brand{font-weight:700;color:var(--acc);white-space:nowrap;text-decoration:none;margin-right:auto}
 .app{display:grid;grid-template-columns:210px minmax(0,1fr);max-width:1240px;margin:auto}
 aside{position:sticky;top:51px;align-self:start;height:calc(100vh - 51px);overflow-y:auto;padding:14px 8px 14px 16px}
-aside .g{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:16px 10px 4px}
+aside .grp{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:16px 10px 4px}
 aside a{display:flex;justify-content:space-between;align-items:center;color:var(--fg);text-decoration:none;padding:7px 10px;border-radius:8px}
 aside a:hover{background:var(--card)}aside a.on{color:var(--acc);background:var(--soft);font-weight:600}
 .cnt{font-size:12px;min-width:20px;text-align:center;padding:0 6px;border-radius:999px;background:var(--acc);color:#fff}.cnt.b{background:var(--badf)}
@@ -100,7 +100,7 @@ fieldset{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margi
 code{font-size:13px;word-break:break-all}.day{background:var(--bg);font-weight:600;font-size:13px}
 .empty{text-align:center;padding:24px 10px;color:var(--mut)}
 @media(max-width:820px){.app{display:block}aside{position:sticky;top:51px;z-index:4;height:auto;display:flex;gap:2px;overflow-x:auto;padding:6px 10px;background:var(--card);border-bottom:1px solid var(--line);scrollbar-width:none}
-aside::-webkit-scrollbar{display:none}aside .g{display:none}aside a{white-space:nowrap;gap:6px}main{padding:14px 12px 32px}.card{padding:12px}.grid2{grid-template-columns:1fr}}
+aside::-webkit-scrollbar{display:none}aside .grp{display:none}aside a{white-space:nowrap;gap:6px}main{padding:14px 12px 32px}.card{padding:12px}.grid2{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:no-preference){button,.btn,aside a{transition:background .15s}}`;
 
 // Script nhỏ (có nonce) để nhớ lựa chọn sáng/tối trước khi vẽ trang, tránh chớp màu.
@@ -137,7 +137,7 @@ export async function page(env: Env, path: string, body: string, o: PageOpts = {
   const counts = await q1(env, `SELECT (SELECT COUNT(*) FROM posts WHERE status='draft') drafts,
     (SELECT COUNT(*) FROM schedules WHERE status='failed' AND COALESCE(done_at, run_at)>?) failed`, Math.floor(Date.now() / 1000) - 3 * 86400);
   const badge = (b?: NavItem["badge"]) => b && counts[b] ? `<span class="cnt${b === "failed" ? " b" : ""}">${counts[b]}</span>` : "";
-  const nav = NAV.map((g) => `${g.group ? `<div class="g">${g.group}</div>` : ""}${g.items.map((i) =>
+  const nav = NAV.map((g) => `${g.group ? `<div class="grp">${g.group}</div>` : ""}${g.items.map((i) =>
     `<a href="${i.href}"${i.href === path ? ' class="on" aria-current="page"' : ""}><span>${i.label}</span>${badge(i.badge)}</a>`).join("")}`).join("");
   const flash = o.flash ? `<div class="note ${/lỗi|không|chưa|sai/i.test(o.flash) ? "warn" : "ok"}" role="status">${esc(o.flash)}</div>` : "";
   return html(`${head(o.title ?? meta.title, n)}<body><header><div class="bar"><a class="brand" href="/">Opalina Affiliate</a>
