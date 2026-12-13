@@ -49,3 +49,9 @@ Yêu cầu của anh Thái (13/12/2026), giữ nguyên văn:
 - Tổng quan: các bước thiết lập còn thiếu (ẩn khi đã xong), "Việc cần làm", số liệu từ sản phẩm đến hoa hồng, bảng tự động.
 - Bài viết: tab theo trạng thái, tick nhiều nơi đăng, "Duyệt & xếp lịch" một lần. Lịch đăng: nhóm theo ngày, "Thử lại" bài lỗi.
 - Tự động: `auto_draft` (0 = tắt), `auto_schedule`, `auto_targets`. Chạy sau mỗi lần quét. Quét lỗi ở một từ khoá không làm hỏng các từ khoá khác. `DRY_RUN=1` vẫn chặn đăng thật.
+
+## Chiến dịch theo dịp sale và AI viết bài (13/12/2026)
+- `src/campaigns.ts`: lịch dịp sale tự tính theo năm (ngày đôi, 15, 25, lễ, Black Friday, Tết và Trung thu theo bảng âm lịch 2026 đến 2030; năm 2031 cần thêm vào bảng TET, MOON). Ngày trùng nhau được gộp.
+- Plan: bảng `plans`, `plan_posts` (Worker tự tạo). Lên plan = quét từ khoá dịp → chọn sản phẩm → bài nháp theo giai đoạn → giờ đăng dự kiến. Duyệt cả plan thì xếp lịch đúng giờ đó.
+- AI: `ai_provider` = off / openai (9router, Hermes) / dify. Đã tạo agent "Opalina Affiliate Writer" trong Dify app1.ainextbrain.com.
+- Để sau: Hermes agent qua tunnel; chọn model riêng cho Threads; AI gợi ý từ khoá theo xu hướng; ảnh sản phẩm cho bài.

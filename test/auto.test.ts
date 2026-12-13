@@ -55,7 +55,9 @@ test("form Cài đặt: ô tick, số bị kẹp, nơi đăng lạ bị bỏ", (
   f.set("keywords", "khăn giấy,\n túi thơm ,,");
   f.set("min_rating", "9");
   f.set("auto_draft", "abc");
-  f.set("use_llm", "1");
+  f.set("ai_provider", "dify");
+  f.set("ai_base_url", "http://evil.example/v1");
+  f.set("dify_base_url", "https://dify.example.com/v1/");
   f.append("auto_targets", "fbp:12");
   f.append("auto_targets", "evil");
   f.append("auto_targets", "tg");
@@ -65,7 +67,9 @@ test("form Cài đặt: ô tick, số bị kẹp, nơi đăng lạ bị bỏ", (
   assert.equal(m.keywords, "khăn giấy,túi thơm");
   assert.equal(m.min_rating, "5");
   assert.equal(m.auto_draft, "0");
-  assert.equal(m.use_llm, "1");
+  assert.equal(m.ai_provider, "dify");
+  assert.equal(m.ai_base_url, "");
+  assert.equal(m.dify_base_url, "https://dify.example.com/v1");
   assert.equal(m.xtra_only, "0");
   assert.equal(m.auto_schedule, "0");
   assert.equal(m.auto_targets, "fbp:12,tg");

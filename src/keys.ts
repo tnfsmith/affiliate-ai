@@ -7,7 +7,8 @@ export const PLACEHOLDER = "CHUA_DAT";
 export const SECRET_KEYS: [keyof Env & string, string][] = [
   ["SHOPEE_APP_ID", "AppId Shopee Affiliate Open API"],
   ["SHOPEE_SECRET", "Secret Shopee Affiliate Open API"],
-  ["LLM_API_KEY", "Khoá AI viết lại bài (tuỳ chọn)"],
+  ["LLM_API_KEY", "Khoá AI kiểu OpenAI: 9router, Hermes agent (API_SERVER_KEY)... (tuỳ chọn)"],
+  ["DIFY_API_KEY", "Khoá API của app Dify viết bài (tuỳ chọn)"],
   ["FB_APP_ID", "App ID của Meta app, để đăng nhập Facebook lấy danh sách Page"],
   ["FB_APP_SECRET", "App Secret của Meta app"],
   ["FB_PAGE_ID", "ID Page đặt tay (không cần nếu đăng nhập Facebook ở trang Mạng XH)"],

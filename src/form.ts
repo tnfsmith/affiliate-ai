@@ -16,6 +16,8 @@ export function parseSettings(form: FormData): [string, string][] {
       const lo = d.min ?? 0, hi = d.max ?? 1e9;
       v = String(Number.isFinite(n) && v !== "" ? Math.max(lo, Math.min(hi, n)) : Number(d.def ?? lo));
     }
+    else if (d.type === "select") v = (d.options ?? []).some(([k]) => k === v) ? v : d.def ?? "";
+    else if (d.type === "url") v = safeUrl(v);
     if (d.key === "niche") v = cleanSub(v);
     if (d.key === "post_slots") v = parseSlots(v).map(([h, mm]) => `${String(h).padStart(2, "0")}:${String(mm).padStart(2, "0")}`).join(",") || "09:00,20:00";
     if (d.key === "channels") v = v.split(",").map(cleanSub).filter(Boolean).join(",") || "fb";
@@ -25,3 +27,15 @@ export function parseSettings(form: FormData): [string, string][] {
   return out;
 }
 
+
+/** Chỉ nhận địa chỉ https (khoá API gửi qua đây), bỏ dấu / cuối, không có tên đăng nhập hay mật khẩu trong địa chỉ. */
+export function safeUrl(v: string): string {
+  if (!v) return "";
+  try {
+    const u = new URL(v);
+    if (u.protocol !== "https:" || u.username || u.password) return "";
+    return `${u.origin}${u.pathname}`.replace(/\/+$/, "").slice(0, 200);
+  } catch {
+    return "";
+  }
+}

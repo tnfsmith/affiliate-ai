@@ -1,7 +1,8 @@
 // Giao diện quản lý (HTML render phía server, không cần build front-end).
 // Bố cục: thanh bên chia theo nhóm việc (Nội dung → Đăng bài → Kết quả → Hệ thống), mỗi trang có tiêu đề,
 // một dòng giải thích và nút chính ở góc phải. Trên điện thoại thanh bên thành hàng cuộn ngang.
-import { vnd } from "./writer.ts";
+import { aiMissing, aiProvider, vnd } from "./writer.ts";
+import { DEFAULT_COUNT, LEAD_DAYS, PHASE_LABEL, SIZE_LABEL, THEMES, campaignKeywords, ddmm, ensurePlanTables, hhmm, upcoming, vnDay } from "./campaigns.ts";
 import { getSettings, isMock, vnDate } from "./settings.ts";
 import { csp, nonce } from "./security.ts";
 import { PLATFORMS, configured, ensureScheduleTable, labelMap, missingKeys, shareLinks, targets } from "./social.ts";
@@ -18,6 +19,7 @@ type NavItem = { href: string; label: string; title: string; hint: string; icon:
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: "", items: [{ href: "/", icon: "home", hue: "#ff7a45", label: "Tổng quan", title: "Tổng quan", hint: "Việc cần anh làm, tình trạng tự động và số liệu chính." }] },
   { group: "Nội dung", items: [
+    { href: "/campaigns", icon: "flame", hue: "#ef4444", label: "Chiến dịch", title: "Chiến dịch theo dịp sale", hint: "Lịch sale Shopee: ngày đôi, giữa tháng, lương về, lễ lớn. Bấm một nút để lên plan bài theo dịp." },
     { href: "/offers", icon: "bag", hue: "#f59e0b", label: "Sản phẩm", title: "Sản phẩm", hint: "Sản phẩm Shopee có hoa hồng tốt, tự tìm theo từ khoá mỗi 2 giờ." },
     { href: "/posts", icon: "pen", hue: "#ec4899", label: "Bài viết", title: "Bài viết", hint: "Sửa, duyệt và xếp lịch bài lên nhiều nơi cùng lúc.", badge: "drafts" },
   ] },
@@ -36,7 +38,7 @@ export const navMeta = (path: string) => NAV_FLAT.find((i) => i.href === path) ?
 
 export const JOB_NAMES: Record<string, string> = {
   radar: "Quét sản phẩm", auto: "Tự tạo bài", publish: "Đăng theo lịch", track: "Kéo báo cáo đơn",
-  check: "Kiểm tra kết nối", writer: "Viết bài", "oauth-fb": "Đăng nhập Facebook", "oauth-yt": "Đăng nhập YouTube",
+  check: "Kiểm tra kết nối", writer: "Viết bài", "oauth-fb": "Đăng nhập Facebook", "oauth-yt": "Đăng nhập YouTube", plan: "Lên plan chiến dịch", ai: "AI viết bài",
 };
 
 // Bảng màu: sáng mặc định, tối theo máy hoặc theo nút bấm (lưu trong trình duyệt).
@@ -142,6 +144,8 @@ details.inline{display:inline-block}details.inline[open]{display:block;width:100
 .sh{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.sh a{font-size:13px;padding:3px 10px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--fg)}
 fieldset{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}legend{color:var(--mut);font-size:13px;padding:0 4px}
 code{font-size:13px;word-break:break-all}.day{background:var(--bg);font-weight:600;font-size:13px}
+.camp{border-top:3px solid var(--h)}.camp h2 .i{width:16px;height:16px}button .i,.btn .i,.pill .i{width:15px;height:15px;vertical-align:-3px}
+h2+.card,main>h2{margin-top:4px}
 .empty{text-align:center;padding:24px 10px;color:var(--mut)}
 @media(max-width:820px){.app,html.sbc .app{display:block}aside{position:fixed;left:0;top:58px;bottom:0;height:auto;width:270px;z-index:30;transform:translateX(-105%);transition:transform .2s;box-shadow:0 10px 40px rgba(0,0,0,.25)}
 html.sbc .lbl,html.sbc .grp,html.sbc .cnt{display:revert}html.sbc aside a,html.sbc .out{justify-content:flex-start;padding:6px 8px}html.sbc aside a[data-n]::after{display:none}
@@ -280,6 +284,13 @@ export async function dashboard(env: Env) {
   if (c.unqueued) todo.push(`<li><span><b>${c.unqueued}</b> bài đã duyệt nhưng chưa xếp lịch</span><a class="btn sm" href="/posts?s=approved">Xếp lịch</a></li>`);
   if (c.failed) todo.push(`<li><span><b>${c.failed}</b> lần đăng bị lỗi trong 3 ngày qua</span><a class="btn sm" href="/schedule#loi">Xem lỗi</a></li>`);
   if (!c.offers && !c.drafts) todo.push(`<li><span>Chưa có sản phẩm nào để viết bài</span>${act("/run/radar", "Quét ngay", "sm")}</li>`);
+  await ensurePlanTables(env);
+  for (const cp of upcoming(now, 8)) {
+    if (cp.size < 2 || now < cp.at - LEAD_DAYS[cp.size] * 86400) continue;
+    if (await env.DB.prepare("SELECT id FROM plans WHERE camp_key=? AND status!='cancelled'").bind(cp.key).first()) continue;
+    todo.push(`<li><span><b>${esc(cp.name)}</b> ${esc(ddmm(cp.at))} chưa có plan</span><a class="btn sm" href="/campaigns#c${esc(cp.key)}">Lên plan</a></li>`);
+    break;
+  }
   const todoCard = `<div class="card"><h2>Việc cần làm</h2>${todo.length ? `<ul class="steps">${todo.join("")}</ul>` : `<p class="mut">Không có việc gì cần anh làm lúc này.</p>`}</div>`;
 
   // 3. Số liệu theo dòng chảy: sản phẩm → bài → lịch → đã đăng → đơn → hoa hồng.
@@ -308,7 +319,10 @@ export async function dashboard(env: Env) {
   }).join("")}</table></div>
 <div class="row" style="margin-top:10px">${act("/run/radar", "Quét sản phẩm", "g sm")}${act("/run/auto", "Tạo bài ngay", "g sm")}${act("/schedule/run", "Chạy lịch", "g sm")}${act("/run/track", "Kéo báo cáo", "g sm")}</div></div>`;
 
-  return `${setupCard}<div class="grid2">${todoCard}${autoCard}</div><div style="height:14px"></div>${kpi}`;
+  const next = upcoming(now, 60).slice(0, 4);
+  const campCard = `<div class="card"><h2>Dịp sale sắp tới <a class="btn g sm" href="/campaigns">Xem lịch, lên plan</a></h2><div class="row">${next.map((cp) =>
+    `<a class="pill ${cp.size === 3 ? "bad" : cp.size === 2 ? "acc" : ""}" href="/campaigns#c${esc(cp.key)}">${esc(ddmm(cp.at))} ${esc(cp.name)}</a>`).join("")}</div></div>`;
+  return `${setupCard}${campCard}<div class="grid2">${todoCard}${autoCard}</div><div style="height:14px"></div>${kpi}`;
 }
 
 // ================= Sản phẩm =================
@@ -373,7 +387,7 @@ export async function postsPage(env: Env, tab = "") {
     }).join("");
     const share = shareLinks(p.body ?? "", p.short_link ?? "").map(([n, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(n)}</a>`).join("");
     const primary = cur === "draft" ? "Duyệt &amp; xếp lịch" : "Xếp lịch";
-    return `<article class="card"><div class="row sp"><div><b>${p.product_link ? `<a href="${esc(p.product_link)}" target="_blank" rel="noopener">${esc(p.product_name ?? "Sản phẩm")}</a>` : esc(p.product_name ?? "Sản phẩm")}</b>
+    return `<article class="card" id="p${p.id}"><div class="row sp"><div><b>${p.product_link ? `<a href="${esc(p.product_link)}" target="_blank" rel="noopener">${esc(p.product_name ?? "Sản phẩm")}</a>` : esc(p.product_name ?? "Sản phẩm")}</b>
 <br><small>Bài #${p.id} · kênh ${esc(p.channel)} · giá kiểm tra ${esc(vnDate(p.checked_at))}</small></div><div class="row">${pills}</div></div>
 <form method="post" action="/posts/${p.id}/queue"><input type="hidden" name="tab" value="${cur}">
 <textarea name="body" aria-label="Nội dung bài">${esc(p.body)}</textarea>
@@ -382,6 +396,7 @@ ${plats.length ? `<fieldset><legend>Đăng lên</legend><div class="chk">${boxes
 <div class="row"><button name="mode" value="slot" title="Tự chọn khung giờ trống gần nhất">${primary}</button>
 <button class="g" name="mode" value="now" data-confirm="Đăng ngay lên các nơi đã chọn?">Đăng ngay</button>
 <button class="g" name="mode" value="save">Lưu</button>
+<button class="g" name="mode" value="ai" title="AI viết lại nội dung, giữ link và giá">${icon("spark")} AI viết lại</button>
 <details class="inline"><summary>Hẹn giờ cụ thể</summary><div class="row"><input type="datetime-local" name="when" aria-label="Giờ đăng (giờ Việt Nam)" style="flex:0 1 230px"><button class="g" name="mode" value="time">Hẹn giờ</button></div></details>
 <span style="margin-left:auto"></span><button class="g d" name="mode" value="remove" data-confirm="Xoá bài này và huỷ các lịch chưa đăng?">Xoá</button></div></form>
 <details><summary>Chia sẻ tay (Zalo, X, LinkedIn...)</summary><div class="sh">${share}</div></details></article>`;
@@ -437,10 +452,83 @@ ${tbl("Theo bài (sub3)", await by("sub3"))}
   `<tr><td><small>${esc(vnDate(r.purchase_time))}</small></td><td>${esc(r.item_name)}</td><td>${esc(r.order_status)}</td><td class="n">${vnd(r.item_commission)}</td><td><small>${esc(r.utm_content)}</small></td></tr>`).join("")}</table></div>` : empty("Chưa có đơn trong khoảng này.")}</div>`;
 }
 
+// ================= Chiến dịch =================
+
+const POST_ST: Record<string, [string, string]> = { draft: ["nháp", ""], approved: ["đã duyệt", "acc"], posted: ["đã đăng", "ok"], removed: ["đã xoá", "bad"] };
+const countdown = (at: number, now: number) => {
+  if (now >= at && now < at + 86400) return '<span class="pill bad">Hôm nay</span>';
+  const d = Math.ceil((at - now) / 86400);
+  return `<span class="pill ${d <= 3 ? "warn" : ""}">còn ${d} ngày</span>`;
+};
+
+export async function campaignsPage(env: Env) {
+  await ensurePlanTables(env);
+  await ensureScheduleTable(env);
+  const now = Math.floor(Date.now() / 1000);
+  const s = await getSettings(env);
+  const tg = await targets(env);
+  const ready = tg.filter((t) => t.ready);
+  const { results: plans } = await env.DB.prepare("SELECT * FROM plans WHERE status!='cancelled' ORDER BY id DESC LIMIT 12").all<any>();
+  const byKey = new Map((plans ?? []).map((p) => [p.camp_key, p]));
+  const ai = aiMissing(env, s);
+  const aiNote = ai ? `<a class="pill" href="/settings#viet">AI: ${esc(ai)}</a>` : `<span class="pill ok">${icon("spark")} AI viết bài</span>`;
+
+  const list = upcoming(now, 75);
+  const cards = list.slice(0, Math.max(6, list.filter((c) => c.at < now + 21 * 86400).length)).map((c) => {
+    const plan = byKey.get(c.key);
+    const th = c.themes.map((t) => THEMES[t]).filter(Boolean);
+    const kws = campaignKeywords(c, s);
+    const hue = c.size === 3 ? "#ef4444" : c.size === 2 ? "#f59e0b" : "#8b5cf6";
+    const n = Number(s.camp_count) || DEFAULT_COUNT[c.size];
+    const action = plan
+      ? `<p><a class="btn g sm" href="#plan${plan.id}">Xem plan #${plan.id}</a> <small>đã lên ${esc(vnDate(plan.created_at))}</small></p>`
+      : `<form method="post" action="/campaigns/plan"><input type="hidden" name="key" value="${esc(c.key)}">
+<details><summary>Từ khoá sẽ quét (${kws.length})</summary><label><textarea name="keywords" style="min-height:70px" aria-label="Từ khoá">${esc(kws.join(", "))}</textarea>
+<small>Cách nhau bằng dấu phẩy, tối đa 8.</small></label><label class="row" style="flex-wrap:nowrap"><input type="checkbox" name="save" value="1"> <span>Lưu làm từ khoá mặc định cho dịp ${esc(th[0]?.name ?? "")}</span></label></details>
+<div class="row"><label class="row" style="margin:0;flex-wrap:nowrap">Số bài <input type="number" name="count" min="1" max="12" value="${n}" style="width:70px;flex:0 0 70px"></label>
+<button title="Quét đúng từ khoá dịp, chọn sản phẩm tốt và viết bài nháp có giờ đăng dự kiến">${icon("flame")} Lên plan</button></div></form>`;
+    return `<div class="card camp" id="c${esc(c.key)}" style="--h:${hue}"><h2><span>${esc(c.name)}</span><span class="row">${countdown(c.at, now)}<span class="pill acc">${SIZE_LABEL[c.size]}</span></span></h2>
+<p class="mut" style="margin:-6px 0 8px">${esc(vnDay(c.at))}${c.note ? ` · ${esc(c.note)}` : ""}</p>
+<div class="row" style="margin-bottom:6px">${th.flatMap((t) => t.niches).filter((x, i, a) => a.indexOf(x) === i).slice(0, 5).map((x) => `<span class="pill">${esc(x)}</span>`).join("")}</div>
+<small>${esc(th[0]?.tip ?? "")}</small>${action}</div>`;
+  }).join("");
+
+  const names = await labelMap(env);
+  const planCards = await Promise.all((plans ?? []).map(async (p) => {
+    const { results: rows } = await env.DB.prepare(
+      `SELECT x.*, po.status, po.body, o.product_name,
+        (SELECT COUNT(*) FROM schedules s WHERE s.post_id=x.post_id AND s.status IN ('pending','running','done','dry')) sch
+       FROM plan_posts x JOIN posts po ON po.id=x.post_id LEFT JOIN offers o ON o.item_id=po.item_id WHERE x.plan_id=? ORDER BY x.run_at`,
+    ).bind(p.id).all<any>();
+    const live = (rows ?? []).filter((r) => r.status !== "removed");
+    const want = new Set(String(p.targets ?? "").split(",").filter(Boolean));
+    const boxes = tg.map((t) => `<label><input type="checkbox" name="platform" value="${esc(t.key)}"${t.ready && (want.size ? want.has(t.key) : true) ? " checked" : ""}${t.ready ? "" : " disabled"}> ${esc(t.label)}</label>`).join("");
+    const queued = live.filter((r) => r.sch > 0).length;
+    const table = live.length ? `<div class="tw"><table><tr><th>Giờ dự kiến</th><th>Giai đoạn</th><th>Bài</th><th></th></tr>${live.map((r) =>
+      `<tr><td>${esc(ddmm(r.run_at))} <b>${esc(hhmm(r.run_at))}</b></td><td><span class="pill ${r.phase === "peak" ? "bad" : r.phase === "last" ? "warn" : ""}">${PHASE_LABEL[r.phase as "peak"] ?? esc(r.phase)}</span></td>
+<td><a href="/posts?s=${r.status === "posted" ? "posted" : r.status === "approved" ? "approved" : "draft"}#p${r.post_id}">#${r.post_id}</a> ${esc(r.product_name ?? "")}<br><small>${esc(String(r.body ?? "").split("\n")[0].slice(0, 90))}</small></td>
+<td class="n"><span class="pill ${POST_ST[r.status]?.[1] ?? ""}">${r.sch ? "đã xếp lịch" : POST_ST[r.status]?.[0] ?? esc(r.status)}</span></td></tr>`).join("")}</table></div>` : empty("Plan không còn bài nào.");
+    return `<div class="card" id="plan${p.id}"><h2><span>Plan #${p.id}: ${esc(p.name)} <small class="mut">${esc(vnDay(p.camp_at))}</small></span>
+<span class="pill ${queued && queued === live.length ? "ok" : "warn"}">${queued}/${live.length} bài đã xếp lịch</span></h2>
+${p.note ? `<p class="mut">${esc(p.note)}</p>` : ""}<small>Từ khoá: ${esc(String(p.keywords ?? "").replace(/,/g, ", "))}</small>${table}
+<form method="post" action="/plans/${p.id}/queue"><fieldset><legend>Đăng lên</legend>${tg.length ? `<div class="chk">${boxes}</div>` : '<p class="mut">Chưa có nơi đăng. <a href="/social">Kết nối</a></p>'}</fieldset>
+<div class="row"><button data-confirm="Duyệt và xếp lịch các bài của plan này đúng giờ dự kiến lên các nơi đã chọn?${env.DRY_RUN !== "0" ? " Đang ở chế độ thử nên chưa đăng thật." : ""}" data-ok="Xếp lịch">Duyệt &amp; xếp lịch cả plan</button>
+<button class="g" formaction="/plans/${p.id}/ai" title="AI viết lại các bài nháp trong plan">${icon("spark")} AI viết lại cả plan</button>
+<span style="margin-left:auto"></span><button class="g d" formaction="/plans/${p.id}/cancel" data-confirm="Huỷ plan này? Bài nháp bị xoá, lịch chưa đăng bị huỷ." data-ok="Huỷ plan">Huỷ plan</button></div></form></div>`;
+  }));
+
+  const year = upcoming(now, 366).filter((c) => c.size >= 2).map((c) =>
+    `<tr><td>${esc(vnDay(c.at))}</td><td>${esc(c.name)}</td><td><span class="pill">${SIZE_LABEL[c.size]}</span></td><td><small>${esc(c.themes.map((t) => THEMES[t]?.name).filter(Boolean).join(", "))}</small></td></tr>`).join("");
+  const how = `<div class="flow">${aiNote}<span>Lên plan: quét từ khoá dịp → chọn sản phẩm tốt, khác shop → AI viết bài theo giai đoạn (hâm nóng, mở sale 0H/12H/20H, giờ chót) → anh duyệt cả plan</span></div>`;
+  return `${how}<div class="grid2">${cards}</div><div style="height:14px"></div>
+${planCards.length ? `<h2>Plan đã lên</h2>${planCards.join("")}` : ""}
+<div class="card"><details><summary>Lịch các dịp lớn 12 tháng tới (${LEAD_DAYS[3]} ngày trước siêu sale là lúc nên lên plan)</summary><div class="tw"><table><tr><th>Ngày</th><th>Dịp</th><th>Cỡ</th><th>Nhóm hàng</th></tr>${year}</table></div></details></div>`;
+}
+
 // ================= Cài đặt =================
 
-export type SettingType = "text" | "number" | "bool" | "targets";
-export interface SettingDef { key: string; label: string; type: SettingType; hint?: string; min?: number; max?: number; def?: string }
+export type SettingType = "text" | "number" | "bool" | "targets" | "select" | "url";
+export interface SettingDef { key: string; label: string; type: SettingType; hint?: string; min?: number; max?: number; def?: string; options?: [string, string][] }
 export const SETTING_GROUPS: { id: string; title: string; intro: string; items: SettingDef[] }[] = [
   { id: "tim", title: "Tìm sản phẩm", intro: "Mỗi 2 giờ ứng dụng tìm sản phẩm theo các từ khoá này và giữ lại sản phẩm đạt điều kiện.", items: [
     { key: "keywords", label: "Từ khoá", type: "text", hint: "Cách nhau bằng dấu phẩy, ví dụ: khăn giấy, túi thơm" },
@@ -452,7 +540,17 @@ export const SETTING_GROUPS: { id: string; title: string; intro: string; items: 
   { id: "viet", title: "Viết bài", intro: "Bài được viết theo mẫu có sẵn, hoặc nhờ AI viết lại nếu anh bật và đặt khoá AI.", items: [
     { key: "niche", label: "Mã ngách (sub2)", type: "text", hint: "Chỉ chữ và số, dùng để xem hoa hồng theo ngách" },
     { key: "channels", label: "Mã kênh (sub1)", type: "text", hint: "Mã đầu tiên dùng cho bài mới. Ví dụ: fb,th,tg,zl" },
-    { key: "use_llm", label: "Dùng AI viết lại bài (cần LLM_BASE_URL, LLM_MODEL, LLM_API_KEY)", type: "bool" },
+    { key: "ai_provider", label: "AI viết bài", type: "select", def: "off", options: [["off", "Tắt, dùng mẫu có sẵn"], ["openai", "API kiểu OpenAI (9router, Hermes agent...)"], ["dify", "App Dify"]],
+      hint: "AI lỗi hoặc chậm thì bài tự dùng mẫu, không bị bỏ." },
+    { key: "ai_base_url", label: "Địa chỉ API kiểu OpenAI", type: "url", hint: "Ví dụ https://9router.ainextbrain.com/v1 hoặc địa chỉ Hermes agent (cổng 8642, qua https). Khoá đặt ở LLM_API_KEY." },
+    { key: "ai_model", label: "Tên model", type: "text", hint: "Ví dụ tên model hoặc combo trong 9router; Hermes agent dùng hermes-agent." },
+    { key: "dify_base_url", label: "Địa chỉ API Dify", type: "url", def: "https://api.dify.ai/v1", hint: "Dify tự cài: https://ten-mien-dify/v1. Khoá app đặt ở DIFY_API_KEY. Tự nhận app chat, agent, chatflow, text generator hay workflow." },
+    { key: "ai_style", label: "Giọng văn, yêu cầu thêm cho AI", type: "text", hint: "Ví dụ: xưng mình, gọi khách là bạn, vui vẻ, hợp mẹ bỉm sữa" },
+  ] },
+  { id: "chien-dich", title: "Chiến dịch", intro: "Lên plan theo lịch sale Shopee ở trang Chiến dịch. Plan chỉ tạo bài nháp có giờ dự kiến, anh duyệt rồi mới xếp lịch.", items: [
+    { key: "camp_count", label: "Số sản phẩm mỗi plan", type: "number", min: 0, max: 12, def: "0", hint: "0 = tự theo cỡ dịp: siêu sale 8, dịp lớn 6, dịp nhỏ 4." },
+    { key: "camp_mix", label: "Trộn thêm 2 từ khoá của anh (ở mục Tìm sản phẩm) vào từ khoá dịp", type: "bool", def: "1" },
+    { key: "camp_auto", label: "Tự lên plan nháp trước mỗi dịp lớn (7 ngày trước siêu sale, 4 ngày trước dịp lớn)", type: "bool" },
   ] },
   { id: "tu-dong", title: "Tự động", intro: "Sau mỗi lần quét, ứng dụng tự chọn sản phẩm điểm cao (khác shop nhau, chưa có bài trong 14 ngày) để tạo bài.", items: [
     { key: "auto_draft", label: "Số bài tự tạo sau mỗi lần quét", type: "number", min: 0, max: 20, def: "0", hint: "0 = tắt. Đang có từ 30 bài nháp chờ duyệt thì tạm dừng tạo thêm." },
@@ -474,8 +572,9 @@ export async function settingsPage(env: Env) {
       const want = new Set(v.split(",").filter(Boolean));
       return `<fieldset><legend>${esc(d.label)}</legend>${tg.length ? `<div class="chk">${tg.map((t) => `<label><input type="checkbox" name="${d.key}" value="${esc(t.key)}"${want.has(t.key) ? " checked" : ""}> ${esc(t.label)}${t.ready ? "" : " <small>(chưa có khoá)</small>"}</label>`).join("")}</div>` : '<p class="mut">Chưa có nơi đăng. <a href="/social">Kết nối</a></p>'}<small>${esc(d.hint ?? "")}</small></fieldset>`;
     }
+    if (d.type === "select") return `<label>${esc(d.label)}<select name="${d.key}">${(d.options ?? []).map(([k, t]) => `<option value="${esc(k)}"${k === (d.key === "ai_provider" ? aiProvider(s) : v) ? " selected" : ""}>${esc(t)}</option>`).join("")}</select>${d.hint ? `<small>${esc(d.hint)}</small>` : ""}</label>`;
     const num = d.type === "number" ? ` type="number" step="any"${d.min !== undefined ? ` min="${d.min}"` : ""}${d.max !== undefined ? ` max="${d.max}"` : ""}` : "";
-    return `<label>${esc(d.label)}<input name="${d.key}" value="${esc(v)}"${num}>${d.hint ? `<small>${esc(d.hint)}</small>` : ""}</label>`;
+    return `<label>${esc(d.label)}<input name="${d.key}" value="${esc(v)}"${num}${d.type === "url" ? ' type="url" placeholder="https://..."' : ""}>${d.hint ? `<small>${esc(d.hint)}</small>` : ""}</label>`;
   };
   const groups = SETTING_GROUPS.map((g) => `<div class="card" id="${g.id}"><h2>${g.title}</h2><p class="mut" style="margin-top:-4px">${esc(g.intro)}</p>${g.items.map(field).join("")}</div>`).join("");
   const mode = `<div class="card" id="che-do"><h2>Chế độ chạy</h2><ul class="steps">
@@ -483,7 +582,20 @@ export async function settingsPage(env: Env) {
 <li><span><b>Đăng bài</b><br><small>${env.DRY_RUN !== "0" ? "Chế độ thử: lịch vẫn chạy nhưng không đăng thật. Khi đã kiểm tra kết nối ổn, đổi DRY_RUN thành 0." : "Đang đăng thật lên các nơi đã kết nối."}</small></span>${env.DRY_RUN !== "0" ? '<span class="pill warn">Thử</span>' : '<span class="pill ok">Thật</span>'}</li></ul>
 <small>Hai biến MOCK và DRY_RUN đổi ở Cloudflare: Worker → Settings → Variables and secrets. Deploy từ GitHub không ghi đè.</small></div>`;
   return `<form method="post" action="/settings">${groups}<div class="card row sp" style="position:sticky;bottom:10px;z-index:3"><small>Thay đổi có hiệu lực ngay ở lần chạy tự động tiếp theo.</small><button>Lưu cài đặt</button></div></form>
+<div class="card" id="thu-ai"><h2>Thử AI viết bài <span class="pill ${aiMissing(env, s) ? "warn" : "ok"}">${esc(aiMissing(env, s) || "Sẵn sàng")}</span></h2>
+<p class="mut" style="margin-top:-4px">Gửi 1 sản phẩm mẫu để xem nối đúng chưa. Lưu cài đặt trước rồi mới bấm thử. Nút so sánh gửi cùng sản phẩm cho cả 9router và Dify, rồi đặt 2 bài cạnh nhau kèm thời gian trả lời để anh chọn cách hợp hơn.</p>
+<div class="row">${act("/ai/test", `${icon("spark")} Thử cách đang chọn`, "g")}<form method="post" action="/ai/test" class="inline"><input type="hidden" name="which" value="both"><button class="g">${icon("spark")} So sánh 9router và Dify</button></form></div>
+${await aiSamples(env)}</div>
 ${mode}<div id="khoa">${await keysCard(env)}</div>`;
+}
+
+async function aiSamples(env: Env) {
+  const { results } = await env.DB.prepare("SELECT started_at, ok, message FROM runs WHERE job='ai' AND message LIKE 'Thử AI%' ORDER BY id DESC LIMIT 2").all<{ started_at: number; ok: number; message: string }>();
+  if (!results?.length) return "";
+  return `<div class="grid2" style="margin-top:12px">${results.map((r) => {
+    const [head, ...body] = r.message.split("\n");
+    return `<div class="card" style="margin:0"><b>${esc(head.replace(/^Thử AI · /, ""))}</b> <small class="mut">${esc(ago(r.started_at))}</small>${body.length ? `<pre style="white-space:pre-wrap;margin:8px 0 0;font:inherit">${esc(body.join("\n"))}</pre>` : ""}</div>`;
+  }).join("")}</div>`;
 }
 
 // ================= Nhật ký =================

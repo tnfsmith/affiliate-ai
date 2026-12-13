@@ -14,12 +14,13 @@ export const clampInt = (v: unknown, lo: number, hi: number, def: number) => {
 };
 
 /** Chọn sản phẩm cho bài mới: điểm cao, chưa có bài gần đây, khác shop nhau cho đa dạng. */
-export async function pickOffers(env: Env, n: number, now = nowSec()): Promise<string[]> {
+/** since: chỉ lấy sản phẩm vừa được quét từ mốc này (dùng cho plan chiến dịch). */
+export async function pickOffers(env: Env, n: number, now = nowSec(), o: { since?: number } = {}): Promise<string[]> {
   const { results } = await env.DB.prepare(
-    `SELECT o.item_id, o.shop_id FROM offers o WHERE o.status='new'
+    `SELECT o.item_id, o.shop_id FROM offers o WHERE o.status='new' AND o.last_checked>=?
        AND NOT EXISTS (SELECT 1 FROM posts p WHERE p.item_id=o.item_id AND p.status!='removed' AND p.created_at>?)
      ORDER BY o.score DESC LIMIT ?`,
-  ).bind(now - REPOST_DAYS * 86400, n * 4).all<{ item_id: string; shop_id: string | null }>();
+  ).bind(o.since ?? 0, now - REPOST_DAYS * 86400, n * 4).all<{ item_id: string; shop_id: string | null }>();
   const out: string[] = [], shops = new Set<string>(), rest: string[] = [];
   for (const r of results ?? []) {
     if (r.shop_id && shops.has(r.shop_id)) rest.push(r.item_id);

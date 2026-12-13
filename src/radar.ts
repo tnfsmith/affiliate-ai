@@ -12,9 +12,10 @@ export function score(o: ProductOffer) {
   return Math.round(estCommission(o) * Math.log10(o.sales + 10) * (o.ratingStar / 5));
 }
 
-export async function runRadar(env: Env): Promise<string> {
+/** keywords: quét theo bộ từ khoá riêng (ví dụ của 1 dịp sale) thay cho từ khoá trong Cài đặt. */
+export async function runRadar(env: Env, opts: { keywords?: string[]; job?: string } = {}): Promise<string> {
   const s = await getSettings(env);
-  const keywords = (s.keywords ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+  const keywords = opts.keywords?.length ? opts.keywords : (s.keywords ?? "").split(",").map((k) => k.trim()).filter(Boolean);
   const minRating = Number(s.min_rating ?? 4.7);
   const minSales = Number(s.min_sales ?? 100);
   const perRun = Math.min(Number(s.per_run ?? 20), 50);
@@ -47,7 +48,7 @@ export async function runRadar(env: Env): Promise<string> {
     }
   }
   const msg = `${mock ? "[giả] " : ""}${keywords.length} từ khoá, xem ${seen}, giữ ${kept}${errors.length ? `. Lỗi ${errors.length} từ khoá: ${errors.join("; ")}` : ""}`;
-  await logRun(env, "radar", errors.length < keywords.length || !keywords.length, msg);
+  await logRun(env, opts.job ?? "radar", errors.length < keywords.length || !keywords.length, msg);
   return keywords.length ? msg : "Chưa có từ khoá nào, vào Cài đặt để thêm";
 }
 

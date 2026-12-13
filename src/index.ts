@@ -1,7 +1,8 @@
 import { runRadar } from "./radar.ts";
 import { runTrack } from "./track.ts";
-import { createDraft } from "./writer.ts";
-import { bouncePage, dashboard, loginPage, logsPage, offersPage, page, postsPage, reportPage, schedulePage, settingsPage, socialPage } from "./ui.ts";
+import { AI_LABEL, aiProvider, createDraft, aiWrite, buildPrompt, rewritePost } from "./writer.ts";
+import { aiPlan, autoCampaign, buildPlan, cancelPlan, queuePlan } from "./campaigns.ts";
+import { bouncePage, campaignsPage, dashboard, loginPage, logsPage, offersPage, page, postsPage, reportPage, schedulePage, settingsPage, socialPage } from "./ui.ts";
 import { cancelSchedule, checkConnection, checkPage, isPlatform, publishDue, queuePost, retrySchedule, targets } from "./social.ts";
 import { autoPipeline, clampInt } from "./auto.ts";
 import { type OAuthPlatform, finishFacebook, finishYouTube, oauthKeys, oauthReady, removeAccount, startUrl, takeState, toggleAccount } from "./oauth.ts";
@@ -15,8 +16,9 @@ import {
 import type { Env } from "./types.ts";
 
 const COOKIE = "opl_aff";
-const PAGES = new Set(["/", "/offers", "/posts", "/schedule", "/social", "/report", "/settings", "/logs", "/oauth/fb/start", "/oauth/yt/start", "/oauth/fb/callback", "/oauth/yt/callback"]);
-const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/run/auto", "/auto/draft", "/posts/new", "/offers/hide", "/settings", "/schedule/run", "/social/check"]);
+const PAGES = new Set(["/", "/campaigns", "/offers", "/posts", "/schedule", "/social", "/report", "/settings", "/logs", "/oauth/fb/start", "/oauth/yt/start", "/oauth/fb/callback", "/oauth/yt/callback"]);
+const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/run/auto", "/auto/draft", "/posts/new", "/offers/hide", "/settings", "/schedule/run", "/social/check", "/campaigns/plan", "/ai/test"]);
+const PLAN = /^\/plans\/(\d{1,9})\/(queue|ai|cancel)$/;
 const QUEUE = /^\/posts\/(\d{1,9})\/queue$/;
 const SCHED = /^\/schedule\/(\d{1,9})\/(cancel|retry)$/;
 const ACC = /^\/social\/acc\/(\d{1,9})\/(toggle|remove)$/;
@@ -72,6 +74,10 @@ async function queueAction(env: Env, id: number, form: FormData, now: number): P
     await env.DB.prepare("UPDATE schedules SET status='cancelled' WHERE post_id=? AND status='pending'").bind(id).run();
     return [home, `Đã xoá bài #${id}`];
   }
+  if (mode === "ai") {
+    if (!(await cooledDown(env, "ai", now - 55))) return [`${home}#p${id}`, "Chờ vài giây rồi bấm lại"];
+    return [`${home}#p${id}`, await rewritePost(env, id)];
+  }
   if (mode === "save" || !["slot", "time", "now"].includes(mode)) return [home, `Đã lưu bài #${id}`];
   const platforms = [...new Set(form.getAll("platform").map((x) => String(x).slice(0, 40)).filter(isPlatform))];
   if (!platforms.length) return [home, `Đã lưu bài #${id}. Chưa chọn nơi đăng nào`];
@@ -108,7 +114,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
     return new Response(FAVICON, { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
 
   // Đường dẫn lạ bị trả 404 ngay, không đọc D1, không tính toán gì thêm.
-  const known = method === "POST" ? ACTIONS.has(path) || QUEUE.test(path) || SCHED.test(path) || ACC.test(path) : PAGES.has(path);
+  const known = method === "POST" ? ACTIONS.has(path) || QUEUE.test(path) || PLAN.test(path) || SCHED.test(path) || ACC.test(path) : PAGES.has(path);
   if (!known) return text("Không tìm thấy", 404);
 
   let form = new FormData();
@@ -170,6 +176,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
     const o = { flash };
     switch (path) {
       case "/": return page(env, path, await dashboard(env), { ...o, warn: weak });
+      case "/campaigns": return page(env, path, await campaignsPage(env), o);
       case "/offers": return page(env, path, await offersPage(env, qp("q"), qp("sort", 10)), {
         ...o, actions: actBtn("/auto/draft", "Tạo bài cho 5 sản phẩm tốt nhất") + actBtn("/run/radar", "Quét ngay", "g"),
       });
@@ -205,6 +212,45 @@ async function handle(req: Request, env: Env): Promise<Response> {
     const count = path === "/auto/draft" ? 5 : n > 0 ? n : 3;
     const msg = await autoPipeline(env, { count, schedule: false, manual: true }, now);
     return redirect("/posts?s=draft", msg);
+  }
+  if (path === "/campaigns/plan") {
+    if (!(await cooledDown(env, "plan", now - 30))) return redirect("/campaigns", "Vừa lên plan xong, chờ 30 giây rồi bấm lại.");
+    const kws = f("keywords").split(/[,\n]/).map((x) => x.trim().slice(0, 60)).filter(Boolean).slice(0, 8);
+    const r = await buildPlan(env, f("key").slice(0, 10), { count: clampInt(f("count"), 1, 12, 6), keywords: kws, saveKeywords: f("save") === "1" }, now);
+    return redirect(r.planId ? `/campaigns#plan${r.planId}` : "/campaigns", r.message);
+  }
+  const pm = path.match(PLAN);
+  if (pm) {
+    const id = Number(pm[1]);
+    if (pm[2] === "cancel") return redirect("/campaigns", await cancelPlan(env, id));
+    if (pm[2] === "ai") {
+      if (!(await cooledDown(env, "ai", now - 50))) return redirect(`/campaigns#plan${id}`, "Chờ vài giây rồi bấm lại.");
+      return redirect(`/campaigns#plan${id}`, await aiPlan(env, id));
+    }
+    const plats = [...new Set(form.getAll("platform").map((x) => String(x).slice(0, 40)))];
+    return redirect(`/campaigns#plan${id}`, await queuePlan(env, id, plats, now));
+  }
+  if (path === "/ai/test") {
+    if (!(await cooledDown(env, "ai", now - 50))) return redirect("/settings#thu-ai", "Chờ vài giây rồi bấm lại.");
+    const s = await getSettings(env);
+    const sample = { item_id: "0", product_name: "Bình giữ nhiệt inox 500ml", product_link: null, offer_link: null, price_min: 159000, discount_rate: 20, rating: 4.9, sales: 3200 };
+    const prompt = buildPrompt(sample, "fb", { campaign: "Sale lương về", phase: "peak" }, s.ai_style ?? "");
+    const which = f("which") === "both" ? (["openai", "dify"] as const) : ([aiProvider(s) === "off" ? "openai" : aiProvider(s)] as const);
+    const lines: string[] = [];
+    for (const p of which) {
+      const t0 = Date.now();
+      const label = AI_LABEL[p];
+      try {
+        const out = await aiWrite(env, { ...s, ai_provider: p }, prompt);
+        const sec = ((Date.now() - t0) / 1000).toFixed(1);
+        await logRun(env, "ai", true, `Thử AI · ${label} · ${sec} giây · ${out.length} ký tự\n${out}`);
+        lines.push(`${label} được (${sec} giây)`);
+      } catch (e) {
+        await logRun(env, "ai", false, `Thử AI · ${label} · lỗi: ${(e as Error).message}`);
+        lines.push(`${label} chưa chạy: ${(e as Error).message}`);
+      }
+    }
+    return redirect("/settings#thu-ai", `${lines.join(". ")}. Bài mẫu xem ngay bên dưới.`);
   }
   if (path === "/run/track") {
     if (!(await cooledDown(env, "track", now))) return redirect("/report", "Vừa kéo báo cáo xong, chờ 1 phút rồi bấm lại.");
@@ -263,6 +309,6 @@ export default {
     if (event.cron === "30 16 * * *") ctx.waitUntil(runTrack(env));
     else if (event.cron === "*/15 * * * *") ctx.waitUntil(publishDue(env));
     // Quét xong thì tự tạo bài (nếu đã bật trong Cài đặt). Lỗi quét không chặn bước tạo bài.
-    else ctx.waitUntil(runRadar(env).catch(() => "").then(() => autoPipeline(env)));
+    else ctx.waitUntil(runRadar(env).catch(() => "").then(() => autoPipeline(env)).then(() => autoCampaign(env)).catch(() => ""));
   },
 } satisfies ExportedHandler<Env>;

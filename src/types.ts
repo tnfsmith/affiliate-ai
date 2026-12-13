@@ -9,6 +9,7 @@ export interface Env {
   LLM_BASE_URL?: string;
   LLM_MODEL?: string;
   LLM_API_KEY?: string;
+  DIFY_API_KEY?: string;
   // Mạng xã hội (đặt dạng Secret trên Cloudflare)
   FB_PAGE_ID?: string;
   FB_PAGE_TOKEN?: string;

@@ -6,13 +6,14 @@ Khung Cloudflare Worker cho Shopee Affiliate: quét sản phẩm hoa hồng tố
 
 ## Chức năng
 - **Quét sản phẩm** (mỗi 2 giờ): theo từ khoá, sắp theo hoa hồng và lượt bán, lọc đánh giá/lượt bán, chấm điểm.
-- **Tạo bài nháp** theo kênh: kiểm tra lại giá, tạo link rút gọn với sub-ID `kênh-ngách-pID-ngày`, ghi rõ "Quảng cáo", không dùng "nhất/số 1". Có thể bật AI viết bài (API kiểu OpenAI).
+- **Tạo bài nháp** theo kênh: kiểm tra lại giá, tạo link rút gọn với sub-ID `kênh-ngách-pID-ngày`, ghi rõ "Quảng cáo", không dùng "nhất/số 1". Có thể bật AI viết bài (xem mục AI viết bài).
 - **Duyệt và xếp lịch một lần**: ở trang "Bài viết" (tab Nháp, Đã duyệt, Đã đăng) mỗi bài có ô tick các nơi đăng, nút "Duyệt & xếp lịch" (tự chọn khung giờ trống), "Đăng ngay", "Lưu", "Hẹn giờ cụ thể" và "Xoá".
 - **Tự tạo bài** (tắt mặc định): Cài đặt → Tự động → "Số bài tự tạo sau mỗi lần quét". Ứng dụng chọn sản phẩm điểm cao, khác shop nhau, chưa có bài trong 14 ngày. Bật thêm "Tự duyệt và xếp lịch" thì bài vào lịch luôn lên các "Nơi đăng mặc định". Đang có từ 30 bài nháp thì tạm dừng tạo thêm.
 - **Chia sẻ tay**: mỗi bài có nút mở sẵn trang chia sẻ của Facebook, Threads, X, Telegram, LinkedIn (anh tự bấm đăng ở đó).
 - **Đăng tự động theo lịch**: Facebook Page, Threads, Telegram. Chọn giờ (giờ VN) hoặc để trống để tự xếp vào khung giờ trống (`post_slots`, mặc định 09:00, 12:30, 20:00), tối đa `max_per_day` bài/ngày mỗi nền tảng. Cron 15 phút một lần đăng các lịch đến giờ, lỗi thì thử lại tối đa 3 lần, bài bị ngắt giữa chừng quá 10 phút tự đưa lại hàng chờ. Trang "Lịch đăng" chia theo ngày, có mục "Lỗi cần xem" với nút "Thử lại", và lịch sử kèm link bài. Khi `DRY_RUN=1` lịch vẫn chạy nhưng không đăng thật.
 - **Báo cáo đơn** (23:30 hằng ngày, giờ VN): gom đơn và hoa hồng theo kênh, ngách, bài.
 - **Trang quản lý**: menu chia nhóm Tổng quan · Nội dung (Sản phẩm, Bài viết) · Đăng bài (Lịch đăng, Kết nối) · Kết quả (Đơn & hoa hồng) · Hệ thống (Cài đặt, Nhật ký). Tổng quan có các bước thiết lập còn thiếu, "Việc cần làm" và tình trạng từng việc tự động. Thanh trên cùng luôn hiện "Dữ liệu giả" / "Chế độ thử" / "Đăng thật". Đăng nhập bằng ADMIN_TOKEN. Chạy tốt trên điện thoại, có nút đổi nền sáng/tối, mỗi trang khoảng 6 KB, không tải file ngoài.
+- **Chiến dịch theo dịp sale** (trang "Chiến dịch"): lịch Shopee tự tính cho mọi năm gồm ngày đôi 1.1 đến 12.12 (siêu sale 6.6, 9.9, 10.10, 11.11, 12.12), giữa tháng 15, lương về 25, 14/2, 8/3, 30/4, 1/6, Tựu trường, Trung thu, 20/10, 20/11, Black Friday, Giáng sinh và Sắm Tết theo âm lịch. Mỗi dịp có bộ từ khoá và ngách riêng (sửa và lưu lại được). Nút **Lên plan** quét đúng từ khoá dịp, chọn sản phẩm tốt khác shop, viết bài nháp theo 3 giai đoạn Hâm nóng, Mở sale, Giờ chót và gắn sẵn giờ đăng vào khung 0H, 12H, 20H. Xem lại rồi bấm **Duyệt & xếp lịch cả plan**. Bật "Tự lên plan trước dịp lớn" thì ứng dụng tự tạo plan nháp (không tự xếp lịch).
 - **Chế độ giả (MOCK=1)**: chạy thử với dữ liệu giả khi chưa có quyền Open API.
 
 ## Chạy thử trên máy
@@ -74,6 +75,14 @@ Các khoá đã có sẵn trên Cloudflare với giá trị tạm `CHUA_DAT` (�
 - **YouTube**: ở Google Cloud Console bật YouTube Data API v3, tạo OAuth client loại Web application, Authorized redirect URI
   `https://opl-affiliate.xomtroprocd.workers.dev/oauth/yt/callback`. Đặt `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. API YouTube chỉ cho tải video lên, không đăng bài chữ, nên kênh được lưu để dùng khi có video.
 - Token được mã hoá (AES-GCM) rồi mới lưu vào D1, khoá suy ra từ `ADMIN_TOKEN`. Đổi `ADMIN_TOKEN` thì bấm đăng nhập Facebook/YouTube lại.
+
+## AI viết bài (chọn 9router hoặc Dify)
+Cài đặt → Viết bài → "AI viết bài":
+- **API kiểu OpenAI** (9router, sau này Hermes agent): điền "Địa chỉ API" (ví dụ `https://9router.aivnd.com/v1`) và "Tên model" (tên combo trong 9router, ví dụ `cskh-chat`). Khoá đặt trên Cloudflare: Secret `LLM_API_KEY` (tạo trong 9router → Endpoint & Key → Create Key).
+- **Dify agent**: điền "Địa chỉ Dify" (`https://app1.ainextbrain.com/v1`). Khoá đặt trên Cloudflare: Secret `DIFY_API_KEY` (Dify → agent Opalina Affiliate Writer → Access Point → Backend Service API → API Key). Ứng dụng tự nhận loại app Dify (Agent, Chatbot, Text generator, Workflow) và đọc luồng trả lời.
+- **Hermes agent (sau)**: bật API server của Hermes (`API_SERVER_ENABLED=true`, `API_SERVER_KEY`), mở ra ngoài bằng một địa chỉ https (tunnel), rồi chọn "API kiểu OpenAI", địa chỉ `https://<tunnel>/v1`, model `hermes-agent`, khoá đặt vào `LLM_API_KEY`.
+- Nút **So sánh 9router và Dify** ở cuối trang Cài đặt gửi cùng 1 sản phẩm mẫu cho cả hai, đặt 2 bài cạnh nhau kèm số giây trả lời.
+- AI chỉ được dùng thông tin có thật (tên, giá, đã bán, đánh giá, dịp), không chèn link, không dùng từ cấm; ứng dụng còn tự lọc lại và tự gắn giá, link, dòng Quảng cáo. AI lỗi hoặc chậm thì bài dùng mẫu có sẵn. Khi lên plan, AI chỉ viết trong khoảng 45 giây đầu, phần còn lại bấm "AI viết lại cả plan".
 
 ## Giới hạn gói Free
 10ms CPU mỗi lần chạy, 100.000 request/ngày, D1 5 triệu lượt đọc/ngày. Nếu quét nhiều từ khoá bị quá thời gian, giảm `per_run` hoặc dùng gói Paid $5/tháng.
