@@ -17,18 +17,18 @@ Khung Cloudflare Worker cho Shopee Affiliate: quét sản phẩm hoa hồng tố
 ## Chạy thử trên máy
 ```bash
 npm install
-echo "ADMIN_TOKEN=mat-khau-thu" > .dev.vars
+cp .dev.vars.example .dev.vars
 npm run db:local
 npm run dev        # mở http://localhost:8787
 ```
 
-## Tự deploy bằng GitHub Actions (khuyên dùng)
-Mỗi lần đẩy mã lên nhánh main, GitHub tự kiểm tra, tạo D1 nếu chưa có, tạo bảng và deploy.
-Anh chỉ cần đặt 3 secret trong repo: Settings → Secrets and variables → Actions → New repository secret.
-- `CLOUDFLARE_API_TOKEN`: tạo ở dash.cloudflare.com → My Profile → API Tokens → Create Token → mẫu "Edit Cloudflare Workers", thêm quyền Account · D1 · Edit.
-- `CLOUDFLARE_ACCOUNT_ID`: lấy ở trang Workers & Pages, cột bên phải.
-- `ADMIN_TOKEN`: mã anh tự đặt để vào trang quản lý.
-Rồi vào tab Actions → "Deploy lên Cloudflare" → Run workflow. Nếu tài khoản chưa có tên miền workers.dev, mở Workers & Pages một lần để Cloudflare tạo.
+## Tự deploy khi commit lên GitHub (Cloudflare Workers Builds)
+Worker `opl-affiliate` trên Cloudflare được nối với repo này (Worker → Settings → Build).
+Mỗi lần push lên nhánh `main`, Cloudflare tự cài gói và chạy `npx wrangler deploy`. Xem kết quả ở Worker → Deployments hoặc dấu tích bên cạnh commit trên GitHub.
+- Không cần API token nào trong GitHub: Cloudflare tự quản lý khoá cho bản build.
+- `keep_vars = true` trong wrangler.toml: các biến anh đặt trên dashboard (DRY_RUN, MOCK, LLM_...) và các Secret không bị deploy ghi đè.
+- GitHub Actions chỉ còn kiểm tra kiểu và chạy test, không deploy, để không deploy hai lần.
+- Khi thêm migration mới trong `migrations/`, chạy `npm run db:remote` trên máy (hoặc dán SQL vào D1 Console). Mọi migration đều viết kiểu `IF NOT EXISTS` / `OR IGNORE` nên chạy lại không sao.
 
 ## Triển khai bằng tay trên máy anh
 ```bash
@@ -43,7 +43,7 @@ Khi Shopee cấp quyền Affiliate Open API:
 npx wrangler secret put SHOPEE_APP_ID
 npx wrangler secret put SHOPEE_SECRET
 ```
-rồi sửa `MOCK = "0"` trong wrangler.toml và `npm run deploy` lại.
+rồi đổi biến `MOCK` thành `0` ở Worker → Settings → Variables.
 
 Nên bật thêm **Cloudflare Access** (Zero Trust, miễn phí tới 50 người) cho địa chỉ Worker để chỉ email của anh vào được.
 

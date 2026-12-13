@@ -1,7 +1,7 @@
 export interface Env {
   DB: D1Database;
-  DRY_RUN: string;
-  MOCK: string;
+  DRY_RUN?: string;
+  MOCK?: string;
   SHOPEE_AFF_ENDPOINT: string;
   SHOPEE_APP_ID?: string;
   SHOPEE_SECRET?: string;

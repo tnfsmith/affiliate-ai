@@ -1,0 +1,4 @@
+# Chép thành .dev.vars để chạy trên máy (npm run dev). Không commit .dev.vars.
+ADMIN_TOKEN=mat-khau-thu
+DRY_RUN=1
+MOCK=1

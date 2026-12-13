@@ -1,6 +1,8 @@
 name = "opl-affiliate"
 main = "src/index.ts"
 compatibility_date = "2024-11-01"
+# Giữ các biến anh đặt trên dashboard Cloudflare (DRY_RUN, MOCK, LLM_...) khi deploy từ GitHub.
+keep_vars = true
 
 # 2 giờ một lần: quét sản phẩm. 15 phút một lần: đăng bài đến giờ theo lịch.
 # 16:30 UTC = 23:30 giờ Việt Nam: kéo báo cáo đơn.
@@ -14,14 +16,13 @@ database_id = "9eeb83a9-d17b-477d-a1ed-3cecb85af2b8" # npx wrangler d1 create op
 migrations_dir = "migrations"
 
 [vars]
-# 1 = chỉ tạo bài nháp, không đăng đi đâu. Giữ 1 cho tới khi anh duyệt ổn.
-DRY_RUN = "1"
-# 1 = dùng dữ liệu giả, không gọi Shopee. Đặt 0 khi đã có AppId/Secret Open API.
-MOCK = "1"
 SHOPEE_AFF_ENDPOINT = "https://open-api.affiliate.shopee.vn/graphql"
-# Tuỳ chọn: endpoint kiểu OpenAI (LiteLLM, ...) để viết lại caption. Bỏ trống = dùng mẫu cố định.
-LLM_BASE_URL = ""
-LLM_MODEL = ""
+
+# Biến anh đặt trên dashboard (Worker → Settings → Variables), deploy không ghi đè:
+#   DRY_RUN = "1"  chỉ tạo bài nháp, không đăng thật. Đổi "0" khi muốn đăng thật. Không đặt = vẫn là thử.
+#   MOCK    = "1"  dùng dữ liệu giả, không gọi Shopee. Đổi "0" khi có AppId/Secret Open API.
+#   LLM_BASE_URL, LLM_MODEL  (tuỳ chọn) endpoint kiểu OpenAI để viết lại caption.
+# Chạy trên máy: đặt các biến này trong .dev.vars.
 
 # Bí mật, anh tự đặt bằng lệnh (không ghi vào file này):
 #   npx wrangler secret put ADMIN_TOKEN      (mật khẩu vào trang quản lý)

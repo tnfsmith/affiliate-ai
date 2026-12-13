@@ -30,3 +30,8 @@ Yêu cầu của anh Thái (13/12/2026), giữ nguyên văn:
 - Nút chia sẻ tay: Facebook, Threads, X, Telegram, LinkedIn.
 - Đăng tự động theo lịch: Facebook Page (Graph API v27.0), Threads (đăng chữ 1 bước), Telegram (bot). Bảng `schedules`, cron `*/15 * * * *`, thử lại 3 lần, giới hạn bài/ngày, chỉ bài đã duyệt, `DRY_RUN=1` không đăng thật.
 - Việc sau: tự làm mới token Threads trước 60 ngày (cần chỗ lưu token đã mã hoá), đăng kèm ảnh sản phẩm, Zalo OA, Instagram (cần ảnh).
+
+## Tự deploy từ GitHub (13/12/2026)
+- Worker nối repo qua Cloudflare Workers Builds, nhánh main, lệnh deploy `npx wrangler deploy`.
+- `keep_vars = true`; DRY_RUN, MOCK, LLM_* do dashboard quản lý, không nằm trong wrangler.toml.
+- GitHub Actions chỉ kiểm tra (typecheck, test).
