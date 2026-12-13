@@ -35,3 +35,4 @@ Yêu cầu của anh Thái (13/12/2026), giữ nguyên văn:
 - Worker nối repo qua Cloudflare Workers Builds, nhánh main, lệnh deploy `npx wrangler deploy`.
 - `keep_vars = true`; DRY_RUN, MOCK, LLM_* do dashboard quản lý, không nằm trong wrangler.toml.
 - GitHub Actions chỉ kiểm tra (typecheck, test).
+- Đã nối repo tnfsmith/affiliate-ai với Worker opl-affiliate trong Cloudflare (Settings → Builds), tắt Preview builds.
