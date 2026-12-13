@@ -210,7 +210,7 @@ export async function settingsPage(env: Env) {
   return `<form method="post" action="/settings" class="card">${SETTING_LABELS.map(([k, label]) =>
     `<label>${esc(label)}<input name="${k}" value="${esc(s[k])}"></label>`).join("")}
 <button>Lưu cài đặt</button></form>
-${keysCard(env)}`;
+${await keysCard(env)}`;
 }
 
 export async function logsPage(env: Env) {
@@ -219,9 +219,11 @@ export async function logsPage(env: Env) {
 }
 
 /** Bảng tên khoá trên Cloudflare: chỉ cho biết đã đặt hay chưa, không bao giờ hiện giá trị. */
-export function keysCard(env: Env) {
+export async function keysCard(env: Env) {
   const raw = env as unknown as Record<string, unknown>;
-  const rows = SECRET_KEYS.map(([k, d]) => `<tr><td><code>${k}</code></td><td>${isUnset(raw[k]) ? `<small>Chưa đặt</small>` : "Đã đặt"}</td><td><small>${esc(d)}</small></td></tr>`).join("");
+  const hasPages = (await listAccounts(env, "fb")).length > 0;
+  const manualFb = (k: string) => hasPages && (k === "FB_PAGE_ID" || k === "FB_PAGE_TOKEN");
+  const rows = SECRET_KEYS.map(([k, d]) => `<tr><td><code>${k}</code></td><td>${!isUnset(raw[k]) ? "Đã đặt" : manualFb(k) ? "<small>Không cần, đã đăng nhập Page</small>" : `<small>Chưa đặt</small>`}</td><td><small>${esc(d)}</small></td></tr>`).join("");
   return `<div class="card"><b>Khoá trên Cloudflare</b><div class="tw"><table><tr><th>Tên</th><th>Trạng thái</th><th>Dùng để</th></tr>
 <tr><td><code>ADMIN_TOKEN</code></td><td>${isUnset(raw.ADMIN_TOKEN) ? "<small>Chưa đặt</small>" : "Đã đặt"}</td><td><small>Mã đăng nhập trang này</small></td></tr>${rows}</table></div>
 <small>Giá trị khoá không bao giờ hiện ở đây. Điền giá trị thật ở Cloudflare: Worker → Settings → Variables and secrets → bấm sửa khoá (loại Secret), hoặc <code>npx wrangler secret put TÊN</code>. Khoá có giá trị tạm <code>CHUA_DAT</code> được coi như chưa đặt.</small></div>`;
@@ -247,7 +249,7 @@ export async function socialPage(env: Env, origin: string) {
   const yt = await card("yt", "Đăng nhập tài khoản Google để lấy kênh YouTube. Lưu ý: API YouTube chỉ cho tải video lên, không đăng bài chữ hay link như Facebook, nên kênh được lưu sẵn để dùng khi ứng dụng có video.",
     "Vào console.cloud.google.com → tạo project → APIs & Services → bật YouTube Data API v3 → OAuth consent screen (External, thêm email của anh vào Test users) → Credentials → Create OAuth client ID loại Web application, dán Redirect URI bên dưới. Đặt Client ID và Client Secret vào GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET.");
   const other = (["th", "tg"] as const).map((k) => `<tr><td>${esc(PLATFORMS[k])}</td><td>${configured(env, k) ? "Đã có khoá" : `<small>Thiếu ${esc(missingKeys[k])}</small>`}</td></tr>`).join("");
-  return `${fb}${yt}<div class="card"><b>Threads và Telegram</b><p><small>Hai nền tảng này dùng khoá đặt trên Cloudflare.</small></p><div class="tw"><table style="min-width:0">${other}</table></div></div>${keysCard(env)}`;
+  return `${fb}${yt}<div class="card"><b>Threads và Telegram</b><p><small>Hai nền tảng này dùng khoá đặt trên Cloudflare.</small></p><div class="tw"><table style="min-width:0">${other}</table></div></div>${await keysCard(env)}`;
 }
 
 /** Trang chuyển tiếp sau khi Facebook/Google trả về (để cookie đăng nhập được gửi lại). */

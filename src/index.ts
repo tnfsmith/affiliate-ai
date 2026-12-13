@@ -2,8 +2,8 @@ import { runRadar } from "./radar.ts";
 import { runTrack } from "./track.ts";
 import { createDraft } from "./writer.ts";
 import { SETTING_LABELS, bouncePage, dashboard, loginPage, logsPage, offersPage, page, postsPage, reportPage, schedulePage, settingsPage, socialPage } from "./ui.ts";
-import { PLATFORMS, cancelSchedule, checkConnection, checkPage, parseSlots, publishDue, schedulePost } from "./social.ts";
-import { type OAuthPlatform, finishFacebook, finishYouTube, listAccounts, oauthKeys, oauthReady, removeAccount, startUrl, takeState, toggleAccount } from "./oauth.ts";
+import { cancelSchedule, checkConnection, checkPage, parseSlots, publishDue, schedulePost, targets } from "./social.ts";
+import { type OAuthPlatform, finishFacebook, finishYouTube, oauthKeys, oauthReady, removeAccount, startUrl, takeState, toggleAccount } from "./oauth.ts";
 import { withRealKeys } from "./keys.ts";
 import { cleanSub, logRun, nowSec, setSetting } from "./settings.ts";
 import {
@@ -171,8 +171,11 @@ async function handle(req: Request, env: Env): Promise<Response> {
   if (path === "/social/check") {
     if (!(await cooledDown(env, "check", now))) return redirect("/schedule", "Vừa kiểm tra xong, chờ 1 phút rồi bấm lại.");
     const parts: string[] = [];
-    for (const a of (await listAccounts(env, "fb")).filter((x) => x.selected)) parts.push(`Facebook ${a.name}: ${await checkPage(env, a.id)}`);
-    for (const [k, n] of Object.entries(PLATFORMS)) parts.push(`${n}: ${await checkConnection(env, k)}`);
+    // Chỉ kiểm tra nơi đang dùng: Page đã đăng nhập, còn khoá Facebook đặt tay chỉ khi chưa có Page nào.
+    for (const t of await targets(env)) {
+      const m = t.key.match(/^fbp:(\d+)$/);
+      parts.push(`${t.label}: ${m ? await checkPage(env, Number(m[1])) : await checkConnection(env, t.key)}`);
+    }
     const msg = parts.join(" · ");
     await logRun(env, "check", true, msg);
     return redirect("/schedule", msg);
