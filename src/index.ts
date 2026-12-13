@@ -6,6 +6,7 @@ import { cancelSchedule, checkConnection, checkPage, isPlatform, publishDue, que
 import { autoPipeline, clampInt } from "./auto.ts";
 import { type OAuthPlatform, finishFacebook, finishYouTube, oauthKeys, oauthReady, removeAccount, startUrl, takeState, toggleAccount } from "./oauth.ts";
 import { withRealKeys } from "./keys.ts";
+import { FAVICON } from "./icons.ts";
 import { getSettings, logRun, nowSec, setSetting } from "./settings.ts";
 import { parseSettings } from "./form.ts";
 import {
@@ -102,7 +103,9 @@ async function handle(req: Request, env: Env): Promise<Response> {
   if (method !== "GET" && method !== "HEAD" && method !== "POST") return text("Method not allowed", 405);
   if (!allow(`a:${ip}`, ...LIMITS.all, now)) return tooMany(60);
   if (path === "/health") return text("ok", 200);
-  if (path === "/favicon.ico" || path === "/robots.txt") return path === "/robots.txt" ? text("User-agent: *\nDisallow: /\n", 200) : new Response(null, { status: 204 });
+  if (path === "/robots.txt") return text("User-agent: *\nDisallow: /\n", 200);
+  if (path === "/favicon.svg" || path === "/favicon.ico")
+    return new Response(FAVICON, { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
 
   // Đường dẫn lạ bị trả 404 ngay, không đọc D1, không tính toán gì thêm.
   const known = method === "POST" ? ACTIONS.has(path) || QUEUE.test(path) || SCHED.test(path) || ACC.test(path) : PAGES.has(path);

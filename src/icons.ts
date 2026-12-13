@@ -19,10 +19,27 @@ const P: Record<string, string> = {
 export const icon = (name: string, cls = "i") =>
   `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] ?? ""}</svg>`;
 
-/** Logo: ô vuông bo góc màu chuyển, ngôi sao lấp lánh kiểu AI và chữ có ánh màu chạy. */
-export const logo = (big = false) => `<span class="logo${big ? " big" : ""}"><span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32">
-<defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff7a45"/><stop offset=".5" stop-color="#ee4d2d"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>
-<rect width="32" height="32" rx="9" fill="url(#lg1)"/>
-<path d="M16 6.5c.7 4.6 2.9 6.8 7.5 7.5-4.6.7-6.8 2.9-7.5 7.5-.7-4.6-2.9-6.8-7.5-7.5 4.6-.7 6.8-2.9 7.5-7.5Z" fill="#fff"/>
-<circle cx="23.5" cy="23" r="2" fill="#fff" opacity=".85"/><circle cx="9" cy="8.5" r="1.3" fill="#fff" opacity=".7"/></svg></span>
-<span class="wm"><b>Opalina</b><small>Affiliate <i>AI</i></small></span></span>`;
+// Ô "AI": nền màu chuyển tím → xanh → ngọc xoay chậm, chữ AI trắng có ánh sáng quét qua, ngôi sao nhỏ nhấp nháy.
+const aiMark = (id: string, anim = true) => `<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">
+<defs><linearGradient id="${id}g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c3aed"/><stop offset=".55" stop-color="#3b82f6"/><stop offset="1" stop-color="#06b6d4"/>${anim ? '<animateTransform attributeName="gradientTransform" type="rotate" values="0 .5 .5;360 .5 .5" dur="9s" repeatCount="indefinite"/>' : ""}</linearGradient>
+<linearGradient id="${id}s" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="${id}c"><rect width="40" height="40" rx="11"/></clipPath></defs>
+<rect width="40" height="40" rx="11" fill="url(#${id}g)"/>
+<path d="M6 30h4M30 10h4M8 34v-3M33 7v3" stroke="#fff" stroke-opacity=".35" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="8" cy="30" r="1.6" fill="#fff" fill-opacity=".6"/><circle cx="33" cy="10" r="1.6" fill="#fff" fill-opacity=".6"/>
+<text x="20" y="27" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" font-size="18" font-weight="800" letter-spacing="-.5" fill="#fff">AI</text>
+<path d="M31.5 4.5c.3 1.8 1.1 2.6 2.9 2.9-1.8.3-2.6 1.1-2.9 2.9-.3-1.8-1.1-2.6-2.9-2.9 1.8-.3 2.6-1.1 2.9-2.9Z" fill="#fff">${anim ? '<animate attributeName="opacity" values="1;.25;1" dur="2.4s" repeatCount="indefinite"/>' : ""}</path>
+${anim ? `<g clip-path="url(#${id}c)"><rect x="-30" y="-10" width="18" height="60" fill="url(#${id}s)" transform="rotate(20)"><animate attributeName="x" values="-40;60;60" keyTimes="0;.45;1" dur="4.5s" repeatCount="indefinite"/></rect></g>` : ""}</svg>`;
+
+// Nón ông già Noel cho chữ O.
+const HAT = `<svg class="hat" viewBox="0 0 40 34" aria-hidden="true"><path d="M5 25Q9 8 23 5Q33 3 36 13Q31 10 27 12Q29 18 31 25Z" fill="#e11d48"/>
+<path d="M9 24Q13 12 22 8" stroke="#fff" stroke-opacity=".25" stroke-width="2" fill="none" stroke-linecap="round"/>
+<rect x="2" y="22" width="32" height="8.5" rx="4.25" fill="#fff"/><circle cx="36" cy="14" r="4" fill="#fff"/></svg>`;
+
+/** Logo: ô AI sinh động, chữ Opalina có chữ O đội nón Noel, tuyết rơi quanh logo. */
+export const logo = (big = false) => `<span class="logo${big ? " big" : ""}"><span class="mark" aria-hidden="true">${aiMark(big ? "lb" : "lh")}</span>
+<span class="wm"><b><span class="o">O${HAT}</span>palina</b><small>Affiliate</small></span><span class="snow" aria-hidden="true">${"<i></i>".repeat(10)}</span></span>`;
+
+/** Favicon: ô AI tĩnh kèm nón Noel nhỏ (không chuyển động để trình duyệt vẽ nhanh). */
+export const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><g transform="translate(0 6)">${aiMark("f", false).replace('<svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg">', '<svg width="42" height="42" viewBox="0 0 40 40">')}</g>
+<g transform="translate(24 -1) rotate(18) scale(.62)"><path d="M5 25Q9 8 23 5Q33 3 36 13Q31 10 27 12Q29 18 31 25Z" fill="#e11d48"/><rect x="2" y="22" width="32" height="8.5" rx="4.25" fill="#fff"/><circle cx="36" cy="14" r="4" fill="#fff"/></g></svg>`;
