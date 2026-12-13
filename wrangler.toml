@@ -1,0 +1,29 @@
+name = "opl-affiliate"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+
+# 2 giờ một lần: quét sản phẩm. 16:30 UTC = 23:30 giờ Việt Nam: kéo báo cáo đơn.
+[triggers]
+crons = ["0 */2 * * *", "30 16 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "opl-affiliate"
+database_id = "THAY_BANG_ID_SAU_KHI_TAO" # npx wrangler d1 create opl-affiliate
+migrations_dir = "migrations"
+
+[vars]
+# 1 = chỉ tạo bài nháp, không đăng đi đâu. Giữ 1 cho tới khi anh duyệt ổn.
+DRY_RUN = "1"
+# 1 = dùng dữ liệu giả, không gọi Shopee. Đặt 0 khi đã có AppId/Secret Open API.
+MOCK = "1"
+SHOPEE_AFF_ENDPOINT = "https://open-api.affiliate.shopee.vn/graphql"
+# Tuỳ chọn: endpoint kiểu OpenAI (LiteLLM, ...) để viết lại caption. Bỏ trống = dùng mẫu cố định.
+LLM_BASE_URL = ""
+LLM_MODEL = ""
+
+# Bí mật, anh tự đặt bằng lệnh (không ghi vào file này):
+#   npx wrangler secret put ADMIN_TOKEN      (mật khẩu vào trang quản lý)
+#   npx wrangler secret put SHOPEE_APP_ID    (AppId Shopee Affiliate Open API)
+#   npx wrangler secret put SHOPEE_SECRET    (Secret Shopee Affiliate Open API)
+#   npx wrangler secret put LLM_API_KEY      (tuỳ chọn)
