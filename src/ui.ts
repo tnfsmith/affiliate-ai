@@ -1,66 +1,110 @@
 // Giao diện quản lý (HTML render phía server, không cần build front-end).
+// Bố cục: thanh bên chia theo nhóm việc (Nội dung → Đăng bài → Kết quả → Hệ thống), mỗi trang có tiêu đề,
+// một dòng giải thích và nút chính ở góc phải. Trên điện thoại thanh bên thành hàng cuộn ngang.
 import { vnd } from "./writer.ts";
 import { getSettings, isMock, vnDate } from "./settings.ts";
 import { csp, nonce } from "./security.ts";
 import { PLATFORMS, configured, ensureScheduleTable, labelMap, missingKeys, shareLinks, targets } from "./social.ts";
 import { OAUTH_NAMES, type OAuthPlatform, listAccounts, oauthKeys, oauthReady, redirectUri } from "./oauth.ts";
 import { SECRET_KEYS, isUnset } from "./keys.ts";
+import { clampInt } from "./auto.ts";
 import type { Env } from "./types.ts";
 
 export const esc = (v: unknown) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-const NAV: [string, string][] = [
-  ["/", "Tổng quan"], ["/offers", "Sản phẩm"], ["/posts", "Bài chờ duyệt"], ["/schedule", "Lịch đăng"], ["/social", "Mạng XH"],
-  ["/report", "Đơn & hoa hồng"], ["/settings", "Cài đặt"], ["/logs", "Nhật ký"],
+type NavItem = { href: string; label: string; title: string; hint: string; badge?: "drafts" | "failed" };
+const NAV: { group: string; items: NavItem[] }[] = [
+  { group: "", items: [{ href: "/", label: "Tổng quan", title: "Tổng quan", hint: "Việc cần anh làm, tình trạng tự động và số liệu chính." }] },
+  { group: "Nội dung", items: [
+    { href: "/offers", label: "Sản phẩm", title: "Sản phẩm", hint: "Sản phẩm Shopee có hoa hồng tốt, tự tìm theo từ khoá mỗi 2 giờ." },
+    { href: "/posts", label: "Bài viết", title: "Bài viết", hint: "Sửa, duyệt và xếp lịch bài lên nhiều nơi cùng lúc.", badge: "drafts" },
+  ] },
+  { group: "Đăng bài", items: [
+    { href: "/schedule", label: "Lịch đăng", title: "Lịch đăng", hint: "Bài sắp đăng, bài lỗi cần xem và kết quả đã đăng.", badge: "failed" },
+    { href: "/social", label: "Kết nối", title: "Kết nối mạng xã hội", hint: "Đăng nhập Facebook, YouTube và các khoá Threads, Telegram." },
+  ] },
+  { group: "Kết quả", items: [{ href: "/report", label: "Đơn & hoa hồng", title: "Đơn & hoa hồng", hint: "Đơn hàng và hoa hồng theo kênh, ngách và từng bài." }] },
+  { group: "Hệ thống", items: [
+    { href: "/settings", label: "Cài đặt", title: "Cài đặt", hint: "Tìm sản phẩm, viết bài, tự động đăng và các khoá." },
+    { href: "/logs", label: "Nhật ký", title: "Nhật ký", hint: "Lịch sử các lần chạy tự động và chạy tay." },
+  ] },
 ];
+const NAV_FLAT = NAV.flatMap((g) => g.items);
+export const navMeta = (path: string) => NAV_FLAT.find((i) => i.href === path) ?? NAV_FLAT[0];
+
+export const JOB_NAMES: Record<string, string> = {
+  radar: "Quét sản phẩm", auto: "Tự tạo bài", publish: "Đăng theo lịch", track: "Kéo báo cáo đơn",
+  check: "Kiểm tra kết nối", writer: "Viết bài", "oauth-fb": "Đăng nhập Facebook", "oauth-yt": "Đăng nhập YouTube",
+};
 
 // Bảng màu: sáng mặc định, tối theo máy hoặc theo nút bấm (lưu trong trình duyệt).
-const LIGHT = "--bg:#f5f6f8;--fg:#1d2129;--mut:#667085;--card:#fff;--line:#e4e7ec;--soft:#fdeee9;--acc:#ee4d2d;--acc2:#d93d1d;--ok:#e7f6ec;--okf:#17663a;--warn:#fff6e5;--warnl:#f3c46b;color-scheme:light";
-const DARK = "--bg:#0f1115;--fg:#e6e8ec;--mut:#98a2b3;--card:#171a21;--line:#2a2f3a;--soft:#33201b;--acc:#ff6a45;--acc2:#ff8566;--ok:#12301f;--okf:#7ddc9f;--warn:#2e2412;--warnl:#7a5a1c;color-scheme:dark";
+const LIGHT = "--bg:#f4f5f7;--fg:#1d2129;--mut:#667085;--card:#fff;--line:#e4e7ec;--soft:#fdeee9;--acc:#ee4d2d;--acc2:#d93d1d;--ok:#e7f6ec;--okf:#17663a;--warn:#fff6e5;--warnf:#8a5a00;--warnl:#f3c46b;--bad:#fdecea;--badf:#b42318;color-scheme:light";
+const DARK = "--bg:#0f1115;--fg:#e6e8ec;--mut:#98a2b3;--card:#171a21;--line:#2a2f3a;--soft:#33201b;--acc:#ff6a45;--acc2:#ff8566;--ok:#12301f;--okf:#7ddc9f;--warn:#2e2412;--warnf:#f5c66b;--warnl:#7a5a1c;--bad:#3a1714;--badf:#ff9b8f;color-scheme:dark";
 
 const CSS = `:root{${LIGHT}}@media(prefers-color-scheme:dark){:root:not([data-theme=light]){${DARK}}}:root[data-theme=dark]{${DARK}}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg)}
-a{color:var(--acc)}h1{font-size:20px;margin:0 0 14px}
+a{color:var(--acc)}h1{font-size:21px;margin:0}h2{font-size:16px;margin:0 0 10px}small,.mut{color:var(--mut)}
 header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line)}
-.bar{max-width:1120px;margin:auto;display:flex;align-items:center;gap:10px;padding:8px 16px}
-.brand{font-weight:700;color:var(--acc);white-space:nowrap;text-decoration:none}
-nav{display:flex;gap:2px;overflow-x:auto;flex:1;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
-nav a{color:var(--mut);text-decoration:none;padding:6px 10px;border-radius:8px;white-space:nowrap}
-nav a:hover{background:var(--bg);color:var(--fg)}nav a.on{color:var(--acc);background:var(--soft);font-weight:600}
-main{max-width:1120px;margin:auto;padding:16px}
+.bar{display:flex;align-items:center;gap:10px;padding:8px 16px}
+.brand{font-weight:700;color:var(--acc);white-space:nowrap;text-decoration:none;margin-right:auto}
+.app{display:grid;grid-template-columns:210px minmax(0,1fr);max-width:1240px;margin:auto}
+aside{position:sticky;top:51px;align-self:start;height:calc(100vh - 51px);overflow-y:auto;padding:14px 8px 14px 16px}
+aside .g{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:16px 10px 4px}
+aside a{display:flex;justify-content:space-between;align-items:center;color:var(--fg);text-decoration:none;padding:7px 10px;border-radius:8px}
+aside a:hover{background:var(--card)}aside a.on{color:var(--acc);background:var(--soft);font-weight:600}
+.cnt{font-size:12px;min-width:20px;text-align:center;padding:0 6px;border-radius:999px;background:var(--acc);color:#fff}.cnt.b{background:var(--badf)}
+main{padding:18px 20px 40px;min-width:0}
+.ph{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:16px}.ph p{margin:4px 0 0;color:var(--mut)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
-.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:14px}
-.kpi div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
-.kpi b{display:block;font-size:22px;margin-top:2px}
+.card>h2:first-child{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}.grid2>.card{margin-bottom:0}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
+.kpi a,.kpi div{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:var(--fg);text-decoration:none}
+.kpi a:hover{border-color:var(--acc)}.kpi b{display:block;font-size:22px;margin-top:2px}
+.flow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-4px 0 14px;color:var(--mut);font-size:13px}
 .tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
-table{border-collapse:collapse;width:100%;min-width:560px}
+table{border-collapse:collapse;width:100%}
 th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:14px}
-th{color:var(--mut);font-weight:600;font-size:13px}tr:last-child td{border-bottom:0}
-small{color:var(--mut)}
-button{font:inherit;background:var(--acc);color:#fff;border:0;border-radius:8px;padding:6px 12px;min-height:34px;cursor:pointer}
-button:hover{background:var(--acc2)}button.g{background:transparent;color:var(--fg);border:1px solid var(--line)}button.g:hover{background:var(--bg)}
-input,textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
-textarea{min-height:120px;resize:vertical}
+th{color:var(--mut);font-weight:600;font-size:13px}tr:last-child td{border-bottom:0}td.n,th.n{text-align:right;white-space:nowrap}
+.btn,button{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:14px;background:var(--acc);color:#fff;border:1px solid var(--acc);border-radius:8px;padding:6px 12px;min-height:34px;cursor:pointer;text-decoration:none;white-space:nowrap}
+.btn:hover,button:hover{background:var(--acc2);border-color:var(--acc2)}
+.g{background:transparent!important;color:var(--fg)!important;border-color:var(--line)!important}.g:hover{background:var(--bg)!important}
+.d{color:var(--badf)!important}.sm{min-height:28px;padding:3px 10px;font-size:13px}
+input,textarea,select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+input,textarea{width:100%}textarea{min-height:130px;resize:vertical}select{min-height:34px}
+input[type=checkbox]{width:auto;accent-color:var(--acc)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-form{margin:0}form.inline{display:inline-block;margin:0 4px 4px 0}
+form{margin:0}form.inline{display:inline-flex}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row input{flex:1;min-width:160px;width:auto}
-.warn{background:var(--warn);border:1px solid var(--warnl);border-radius:10px;padding:10px 14px;margin-bottom:14px}
-.flash{background:var(--ok);color:var(--okf);border-radius:10px;padding:10px 14px;margin-bottom:14px}
-.err{color:#d92d20}label{display:block;margin-bottom:12px}
+.sp{justify-content:space-between}
+.note{border-radius:10px;padding:10px 14px;margin-bottom:14px;border:1px solid var(--line)}
+.note.warn{background:var(--warn);border-color:var(--warnl)}.note.ok{background:var(--ok);color:var(--okf);border-color:transparent}.note.bad{background:var(--bad);color:var(--badf);border-color:transparent}
+.err{color:var(--badf)}label{display:block;margin-bottom:12px}label small{display:block}
 .lg{max-width:380px;margin:12vh auto;padding:0 16px}
-.sh{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.sh a{font-size:13px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--fg)}.sh a:hover{background:var(--bg)}
-select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 8px;min-height:34px}
-.row input[type=datetime-local]{flex:0 1 220px;min-width:0}
-.btn{display:inline-block;background:var(--acc);color:#fff;border-radius:8px;padding:6px 12px;text-decoration:none;margin-bottom:8px}.btn:hover{background:var(--acc2)}
-details{margin-top:8px}code{font-size:13px;word-break:break-all}
-.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;background:var(--soft);color:var(--acc)}
-@media(max-width:680px){.bar{flex-wrap:wrap}nav{order:3;flex-basis:100%}main{padding:12px}.card{padding:12px}}
-@media(prefers-reduced-motion:no-preference){button,nav a{transition:background .15s}}`;
+.pill{display:inline-block;font-size:12px;line-height:18px;padding:1px 8px;border-radius:999px;background:var(--bg);color:var(--mut);border:1px solid var(--line);white-space:nowrap}
+.pill.ok{background:var(--ok);color:var(--okf);border-color:transparent}.pill.warn{background:var(--warn);color:var(--warnf);border-color:transparent}
+.pill.bad{background:var(--bad);color:var(--badf);border-color:transparent}.pill.acc{background:var(--soft);color:var(--acc);border-color:transparent}
+a.pill{text-decoration:none}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px;overflow-x:auto}
+.tabs a{padding:8px 12px;color:var(--mut);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap}
+.tabs a.on{color:var(--acc);border-color:var(--acc);font-weight:600}
+.chk{display:flex;gap:6px 14px;flex-wrap:wrap;margin:8px 0}.chk label{display:inline-flex;gap:6px;align-items:center;margin:0}
+.steps{list-style:none;padding:0;margin:0}.steps li{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--line)}.steps li:last-child{border:0}
+.ic{display:inline-block;width:20px;text-align:center}
+details>summary{cursor:pointer;color:var(--mut);font-size:14px;margin:6px 0}
+details.inline{display:inline-block}details.inline[open]{display:block;width:100%}
+.sh{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.sh a{font-size:13px;padding:3px 10px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--fg)}
+fieldset{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}legend{color:var(--mut);font-size:13px;padding:0 4px}
+code{font-size:13px;word-break:break-all}.day{background:var(--bg);font-weight:600;font-size:13px}
+.empty{text-align:center;padding:24px 10px;color:var(--mut)}
+@media(max-width:820px){.app{display:block}aside{position:sticky;top:51px;z-index:4;height:auto;display:flex;gap:2px;overflow-x:auto;padding:6px 10px;background:var(--card);border-bottom:1px solid var(--line);scrollbar-width:none}
+aside::-webkit-scrollbar{display:none}aside .g{display:none}aside a{white-space:nowrap;gap:6px}main{padding:14px 12px 32px}.card{padding:12px}.grid2{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:no-preference){button,.btn,aside a{transition:background .15s}}`;
 
 // Script nhỏ (có nonce) để nhớ lựa chọn sáng/tối trước khi vẽ trang, tránh chớp màu.
-const themeJs = (n: string) => `<script nonce="${n}">(()=>{const d=document.documentElement,k="opl-theme",m=matchMedia("(prefers-color-scheme: dark)");try{const t=localStorage.getItem(k);if(t)d.dataset.theme=t}catch(e){}const cur=()=>d.dataset.theme||(m.matches?"dark":"light");addEventListener("DOMContentLoaded",()=>{const b=document.getElementById("tg");if(!b)return;const lab=()=>{const x=cur()==="dark";b.textContent=x?"\u2600":"\u263E";b.setAttribute("aria-label",x?"Chuyển sang nền sáng":"Chuyển sang nền tối")};lab();b.onclick=()=>{d.dataset.theme=cur()==="dark"?"light":"dark";try{localStorage.setItem(k,d.dataset.theme)}catch(e){}lab()}})})()</script>`;
+const themeJs = (n: string) => `<script nonce="${n}">(()=>{const d=document.documentElement,k="opl-theme",m=matchMedia("(prefers-color-scheme: dark)");try{const t=localStorage.getItem(k);if(t)d.dataset.theme=t}catch(e){}const cur=()=>d.dataset.theme||(m.matches?"dark":"light");addEventListener("DOMContentLoaded",()=>{const b=document.getElementById("tg");if(b){const lab=()=>{const x=cur()==="dark";b.textContent=x?"\\u2600":"\\u263E";b.setAttribute("aria-label",x?"Chuyển sang nền sáng":"Chuyển sang nền tối")};lab();b.onclick=()=>{d.dataset.theme=cur()==="dark"?"light":"dark";try{localStorage.setItem(k,d.dataset.theme)}catch(e){}lab()}}document.querySelectorAll("[data-confirm]").forEach(e=>e.addEventListener("click",v=>{if(!confirm(e.dataset.confirm))v.preventDefault()}));document.querySelectorAll("form").forEach(f=>f.addEventListener("submit",()=>{setTimeout(()=>f.querySelectorAll("button").forEach(b=>b.disabled=true),0)}))})})()</script>`;
 
 const head = (title: string, n: string) => `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="data:,">
@@ -73,183 +117,358 @@ function html(markup: string, n: string, status = 200) {
   });
 }
 
-export function page(env: Env, path: string, title: string, body: string, flash = "", warn = "") {
+const q1 = async (env: Env, sql: string, ...b: unknown[]) => (await env.DB.prepare(sql).bind(...b).first<any>()) ?? {};
+
+/** Chip chế độ chạy ở thanh trên cùng: anh luôn biết đang dữ liệu giả hay đang đăng thật. */
+function modeChips(env: Env) {
+  const mock = isMock(env) ? `<a class="pill warn" href="/settings#che-do" title="Chưa gọi Shopee thật">Dữ liệu giả</a>` : "";
+  const dry = env.DRY_RUN !== "0"
+    ? `<a class="pill warn" href="/settings#che-do" title="Lịch vẫn chạy nhưng không đăng thật">Chế độ thử</a>`
+    : `<a class="pill ok" href="/settings#che-do">Đăng thật</a>`;
+  return `${mock}${dry}`;
+}
+
+export interface PageOpts { flash?: string; warn?: string; actions?: string; title?: string }
+
+export async function page(env: Env, path: string, body: string, o: PageOpts = {}) {
   const n = nonce();
-  const banner = isMock(env)
-    ? `<div class="warn">Đang chạy với dữ liệu giả (MOCK). Khi Shopee cấp quyền Affiliate Open API, đặt SHOPEE_APP_ID, SHOPEE_SECRET và MOCK="0".</div>`
-    : "";
-  return html(`${head(title, n)}<body><header><div class="bar"><a class="brand" href="/">Opalina Affiliate</a>
-<nav>${NAV.map(([h, t]) => `<a href="${h}"${h === path ? ' class="on" aria-current="page"' : ""}>${t}</a>`).join("")}</nav>
-<button id="tg" class="g" type="button" aria-label="Đổi nền sáng/tối">\u263E</button>
+  const meta = navMeta(path);
+  await ensureScheduleTable(env);
+  const counts = await q1(env, `SELECT (SELECT COUNT(*) FROM posts WHERE status='draft') drafts,
+    (SELECT COUNT(*) FROM schedules WHERE status='failed' AND COALESCE(done_at, run_at)>?) failed`, Math.floor(Date.now() / 1000) - 3 * 86400);
+  const badge = (b?: NavItem["badge"]) => b && counts[b] ? `<span class="cnt${b === "failed" ? " b" : ""}">${counts[b]}</span>` : "";
+  const nav = NAV.map((g) => `${g.group ? `<div class="g">${g.group}</div>` : ""}${g.items.map((i) =>
+    `<a href="${i.href}"${i.href === path ? ' class="on" aria-current="page"' : ""}><span>${i.label}</span>${badge(i.badge)}</a>`).join("")}`).join("");
+  const flash = o.flash ? `<div class="note ${/lỗi|không|chưa|sai/i.test(o.flash) ? "warn" : "ok"}" role="status">${esc(o.flash)}</div>` : "";
+  return html(`${head(o.title ?? meta.title, n)}<body><header><div class="bar"><a class="brand" href="/">Opalina Affiliate</a>
+${modeChips(env)}<button id="tg" class="g" type="button" aria-label="Đổi nền sáng/tối">☾</button>
 <form method="post" action="/logout"><button class="g">Thoát</button></form></div></header>
-<main><h1>${esc(title)}</h1>${banner}${warn ? `<div class="warn">${esc(warn)}</div>` : ""}${flash ? `<div class="flash" role="status">${esc(flash)}</div>` : ""}${body}</main></body></html>`, n);
+<div class="app"><aside aria-label="Menu">${nav}</aside>
+<main><div class="ph"><div><h1>${esc(o.title ?? meta.title)}</h1><p>${esc(meta.hint)}</p></div>${o.actions ? `<div class="row">${o.actions}</div>` : ""}</div>
+${o.warn ? `<div class="note warn">${esc(o.warn)}</div>` : ""}${flash}${body}</main></div></body></html>`, n);
 }
 
 export function loginPage(msg = "", status = 200) {
   const n = nonce();
   return html(`${head("Đăng nhập", n)}<body><main class="lg"><div class="card">
-<div class="row" style="justify-content:space-between"><h1>Opalina Affiliate</h1><button id="tg" class="g" type="button" aria-label="Đổi nền sáng/tối">\u263E</button></div>
-${msg ? `<p class="err" role="alert">${esc(msg)}</p>` : ""}
+<div class="row sp"><h1>Opalina Affiliate</h1><button id="tg" class="g" type="button" aria-label="Đổi nền sáng/tối">☾</button></div>
+${msg ? `<p class="err" role="alert">${esc(msg)}</p>` : "<p class=\"mut\">Nhập mã quản trị để vào trang quản lý.</p>"}
 <form method="post" action="/login"><label>Mã quản trị<input type="password" name="token" autocomplete="current-password" required autofocus></label>
-<button style="width:100%">Vào</button></form></div></main></body></html>`, n, status);
+<button style="width:100%;justify-content:center">Vào</button></form></div></main></body></html>`, n, status);
 }
+
+/** Nút gửi form POST một bước (chạy việc, huỷ, thử lại...). */
+const act = (action: string, label: string, cls = "", confirmMsg = "") =>
+  `<form method="post" action="${action}" class="inline"><button class="${cls}"${confirmMsg ? ` data-confirm="${esc(confirmMsg)}"` : ""}>${label}</button></form>`;
+
+const ago = (sec: number) => {
+  const d = Math.floor(Date.now() / 1000) - sec;
+  if (d < 60) return "vừa xong";
+  if (d < 3600) return `${Math.floor(d / 60)} phút trước`;
+  if (d < 86400) return `${Math.floor(d / 3600)} giờ trước`;
+  return `${Math.floor(d / 86400)} ngày trước`;
+};
+
+const empty = (msg: string) => `<div class="empty">${msg}</div>`;
+
+// ================= Tổng quan =================
 
 export async function dashboard(env: Env) {
-  const q = (sql: string) => env.DB.prepare(sql).first<any>();
-  const offers = await q("SELECT COUNT(*) n FROM offers WHERE status='new'");
-  const drafts = await q("SELECT COUNT(*) n FROM posts WHERE status IN ('draft','approved')");
-  const posted = await q("SELECT COUNT(*) n FROM posts WHERE status='posted'");
-  const comm = await q("SELECT COALESCE(SUM(item_commission),0) c, COUNT(DISTINCT order_id) o FROM conversions WHERE purchase_time > strftime('%s','now')-30*86400");
   await ensureScheduleTable(env);
-  const sched = await q("SELECT COUNT(*) n FROM schedules WHERE status='pending'");
-  const { results: runs } = await env.DB.prepare("SELECT * FROM runs ORDER BY id DESC LIMIT 5").all<any>();
-  return `<div class="kpi"><div><small>Sản phẩm đang theo dõi</small><b>${offers.n}</b></div>
-<div><small>Bài chờ đăng</small><b>${drafts.n}</b></div><div><small>Lịch sắp đăng</small><b>${sched.n}</b></div><div><small>Bài đã đăng</small><b>${posted.n}</b></div>
-<div><small>Đơn 30 ngày</small><b>${comm.o}</b></div><div><small>Hoa hồng ước tính 30 ngày</small><b>${vnd(comm.c)}</b></div></div>
-<div class="card"><div class="row"><form method="post" action="/run/radar"><button>Chạy quét ngay</button></form>
-<form method="post" action="/run/track"><button class="g">Kéo báo cáo đơn</button></form></div>
-<p><small>Tự động: quét sản phẩm mỗi 2 giờ, đăng bài theo lịch mỗi 15 phút, kéo báo cáo lúc 23:30 hằng ngày.</small></p></div>
-<div class="card"><b>Lần chạy gần nhất</b>${runsTable(runs ?? [])}</div>`;
-}
-
-const runsTable = (rows: any[]) => `<div class="tw"><table><tr><th>Lúc</th><th>Việc</th><th>Kết quả</th></tr>${rows.map((r) =>
-  `<tr><td>${esc(vnDate(r.started_at))}</td><td>${esc(r.job)}</td><td>${r.ok ? "" : "❌ "}${esc(r.message)}</td></tr>`).join("")}</table></div>`;
-
-export async function offersPage(env: Env, kw = "") {
   const s = await getSettings(env);
-  const channels = (s.channels ?? "fb").split(",").map((c) => c.trim()).filter(Boolean);
-  const stmt = kw
-    ? env.DB.prepare("SELECT * FROM offers WHERE status='new' AND (product_name LIKE ? OR keyword LIKE ?) ORDER BY score DESC LIMIT 100").bind(`%${kw}%`, `%${kw}%`)
-    : env.DB.prepare("SELECT * FROM offers WHERE status='new' ORDER BY score DESC LIMIT 100");
-  const { results } = await stmt.all<any>();
-  return `<form class="card row" role="search"><input name="q" value="${esc(kw)}" placeholder="Lọc theo tên/từ khoá" aria-label="Lọc sản phẩm"><button>Lọc</button></form>
-<div class="card tw"><table><tr><th>Sản phẩm</th><th>Giá</th><th>Hoa hồng</th><th>Bán/Đánh giá</th><th>Tạo bài</th></tr>${(results ?? []).map((o) => `<tr>
-<td>${o.product_link ? `<a href="${esc(o.product_link)}" target="_blank" rel="noopener">${esc(o.product_name)}</a>` : esc(o.product_name)}<br><small>${esc(o.shop_name)} · ${esc(o.keyword)}</small></td>
-<td>${vnd(o.price_min)}${o.discount_rate ? `<br><small>-${o.discount_rate}%</small>` : ""}</td>
-<td>${(o.commission_rate * 100).toFixed(1)}% ≈ ${vnd(o.est_commission)}${o.seller_rate > 0 ? "<br><small>có Xtra của shop</small>" : ""}</td>
-<td>${Number(o.sales).toLocaleString("vi-VN")} · ${o.rating}★</td>
-<td>${channels.map((c) => `<form method="post" action="/posts/new" class="inline"><input type="hidden" name="item_id" value="${esc(o.item_id)}"><input type="hidden" name="channel" value="${esc(c)}"><button>${esc(c)}</button></form>`).join(" ")}
-<form method="post" action="/offers/hide" class="inline"><input type="hidden" name="item_id" value="${esc(o.item_id)}"><button class="g">Ẩn</button></form></td></tr>`).join("")}</table></div>`;
+  const now = Math.floor(Date.now() / 1000);
+  const c = await q1(env, `SELECT
+    (SELECT COUNT(*) FROM offers WHERE status='new') offers,
+    (SELECT COUNT(*) FROM posts WHERE status='draft') drafts,
+    (SELECT COUNT(*) FROM posts p WHERE status='approved' AND NOT EXISTS (SELECT 1 FROM schedules s WHERE s.post_id=p.id AND s.status IN ('pending','running','done','dry'))) unqueued,
+    (SELECT COUNT(*) FROM schedules WHERE status='pending') pending,
+    (SELECT MIN(run_at) FROM schedules WHERE status='pending') next_at,
+    (SELECT COUNT(*) FROM schedules WHERE status IN ('done','dry') AND done_at>?) posted7,
+    (SELECT COUNT(*) FROM schedules WHERE status='failed' AND COALESCE(done_at, run_at)>?) failed,
+    (SELECT COUNT(DISTINCT order_id) FROM conversions WHERE purchase_time>?) orders,
+    (SELECT COALESCE(SUM(item_commission),0) FROM conversions WHERE purchase_time>?) comm`,
+    now - 7 * 86400, now - 3 * 86400, now - 30 * 86400, now - 30 * 86400);
+  const tg = await targets(env);
+  const ready = tg.filter((t) => t.ready);
+
+  // 1. Thiết lập ban đầu: chỉ hiện khi còn bước chưa xong.
+  const setup: [boolean, string, string, string][] = [
+    [(env.ADMIN_TOKEN?.length ?? 0) >= 16, "Mã quản trị đủ dài (từ 16 ký tự)", "Đổi ADMIN_TOKEN trên Cloudflare", "/settings#khoa"],
+    [!!(s.keywords ?? "").trim(), "Có từ khoá để tìm sản phẩm", "Thêm từ khoá", "/settings#tim"],
+    [ready.length > 0, "Có ít nhất 1 nơi đăng sẵn sàng", "Kết nối", "/social"],
+    [!isMock(env), "Kết nối Shopee Affiliate API thật", "Xem cách đặt khoá", "/settings#che-do"],
+    [clampInt(s.auto_draft, 0, 20, 0) > 0, "Bật tự tạo bài (tuỳ chọn)", "Bật", "/settings#tu-dong"],
+    [env.DRY_RUN === "0", "Tắt chế độ thử để đăng thật (làm sau cùng)", "Xem cách đổi", "/settings#che-do"],
+  ];
+  const left = setup.filter(([ok]) => !ok).length;
+  const setupCard = left ? `<div class="card"><h2>Thiết lập <span class="pill">${setup.length - left}/${setup.length} bước xong</span></h2><ul class="steps">${setup.map(([ok, t, btn, href]) =>
+    `<li><span><span class="ic">${ok ? "✅" : "○"}</span>${esc(t)}</span>${ok ? "" : `<a class="btn g sm" href="${href}">${esc(btn)}</a>`}</li>`).join("")}</ul></div>` : "";
+
+  // 2. Việc cần anh làm.
+  const todo: string[] = [];
+  if (c.drafts) todo.push(`<li><span><b>${c.drafts}</b> bài nháp chờ duyệt</span><a class="btn sm" href="/posts?s=draft">Duyệt bài</a></li>`);
+  if (c.unqueued) todo.push(`<li><span><b>${c.unqueued}</b> bài đã duyệt nhưng chưa xếp lịch</span><a class="btn sm" href="/posts?s=approved">Xếp lịch</a></li>`);
+  if (c.failed) todo.push(`<li><span><b>${c.failed}</b> lần đăng bị lỗi trong 3 ngày qua</span><a class="btn sm" href="/schedule#loi">Xem lỗi</a></li>`);
+  if (!c.offers && !c.drafts) todo.push(`<li><span>Chưa có sản phẩm nào để viết bài</span>${act("/run/radar", "Quét ngay", "sm")}</li>`);
+  const todoCard = `<div class="card"><h2>Việc cần làm</h2>${todo.length ? `<ul class="steps">${todo.join("")}</ul>` : `<p class="mut">Không có việc gì cần anh làm lúc này.</p>`}</div>`;
+
+  // 3. Số liệu theo dòng chảy: sản phẩm → bài → lịch → đã đăng → đơn → hoa hồng.
+  const kpi = `<div class="kpi">
+<a href="/offers"><small>Sản phẩm mới</small><b>${c.offers}</b></a>
+<a href="/posts?s=draft"><small>Bài nháp</small><b>${c.drafts}</b></a>
+<a href="/schedule"><small>Sắp đăng</small><b>${c.pending}</b>${c.next_at ? `<small>tiếp theo ${esc(vnDate(c.next_at))}</small>` : ""}</a>
+<a href="/schedule#da-chay"><small>Đã đăng 7 ngày</small><b>${c.posted7}</b></a>
+<a href="/report"><small>Đơn 30 ngày</small><b>${c.orders}</b></a>
+<a href="/report"><small>Hoa hồng 30 ngày</small><b>${vnd(c.comm)}</b></a></div>`;
+
+  // 4. Tự động đang chạy thế nào.
+  const { results: last } = await env.DB.prepare("SELECT r.* FROM runs r JOIN (SELECT job, MAX(id) id FROM runs GROUP BY job) x ON x.id=r.id").all<any>();
+  const lastBy: Record<string, any> = Object.fromEntries((last ?? []).map((r) => [r.job, r]));
+  const autoOn = clampInt(s.auto_draft, 0, 20, 0);
+  const jobs: [string, string][] = [
+    ["radar", "Mỗi 2 giờ"],
+    ["auto", autoOn ? `Sau mỗi lần quét, ${autoOn} bài${s.auto_schedule === "1" ? ", tự xếp lịch" : ", chờ duyệt"}` : "Đang tắt"],
+    ["publish", `Mỗi 15 phút, khung ${s.post_slots || "09:00,20:00"}`],
+    ["track", "23:30 hằng ngày"],
+  ];
+  const autoCard = `<div class="card"><h2>Tự động <a class="btn g sm" href="/settings#tu-dong">Chỉnh</a></h2><div class="tw"><table>
+<tr><th>Việc</th><th>Khi nào</th><th>Lần gần nhất</th></tr>${jobs.map(([j, when]) => {
+    const r = lastBy[j];
+    return `<tr><td>${JOB_NAMES[j]}</td><td><small>${esc(when)}</small></td><td>${r ? `${r.ok ? '<span class="pill ok">Ổn</span>' : '<span class="pill bad">Lỗi</span>'} <small>${esc(ago(r.started_at))}</small><br><small>${esc(String(r.message).slice(0, 140))}</small>` : "<small>Chưa chạy</small>"}</td></tr>`;
+  }).join("")}</table></div>
+<div class="row" style="margin-top:10px">${act("/run/radar", "Quét sản phẩm", "g sm")}${act("/run/auto", "Tạo bài ngay", "g sm")}${act("/schedule/run", "Chạy lịch", "g sm")}${act("/run/track", "Kéo báo cáo", "g sm")}</div></div>`;
+
+  return `${setupCard}<div class="grid2">${todoCard}${autoCard}</div><div style="height:14px"></div>${kpi}`;
 }
 
-export async function postsPage(env: Env) {
+// ================= Sản phẩm =================
+
+const SORTS: Record<string, [string, string]> = {
+  score: ["Điểm tốt nhất", "score DESC"], comm: ["Hoa hồng cao", "est_commission DESC"],
+  sales: ["Bán chạy", "sales DESC"], new: ["Mới thấy", "first_seen DESC"],
+};
+
+export async function offersPage(env: Env, kw = "", sort = "score") {
+  const [, order] = SORTS[sort] ?? SORTS.score;
+  const since = Math.floor(Date.now() / 1000) - 14 * 86400;
+  const where = kw ? "AND (o.product_name LIKE ?2 OR o.keyword LIKE ?2)" : "";
+  const stmt = env.DB.prepare(`SELECT o.*, (SELECT COUNT(*) FROM posts p WHERE p.item_id=o.item_id AND p.status!='removed' AND p.created_at>?1) has_post
+    FROM offers o WHERE o.status='new' ${where} ORDER BY o.${order} LIMIT 100`);
+  const { results } = await (kw ? stmt.bind(since, `%${kw}%`) : stmt.bind(since)).all<any>();
+  const filter = `<form class="card row" role="search"><input name="q" value="${esc(kw)}" placeholder="Lọc theo tên sản phẩm hoặc từ khoá" aria-label="Lọc sản phẩm">
+<select name="sort" aria-label="Sắp xếp">${Object.entries(SORTS).map(([k, [t]]) => `<option value="${k}"${k === sort ? " selected" : ""}>${t}</option>`).join("")}</select><button class="g">Lọc</button></form>`;
+  if (!results?.length) return `${filter}<div class="card">${empty(kw ? "Không có sản phẩm khớp bộ lọc." : `Chưa có sản phẩm. ${act("/run/radar", "Quét ngay", "sm")}`)}</div>`;
+  return `${filter}<div class="card tw"><table><tr><th>Sản phẩm</th><th class="n">Giá</th><th class="n">Hoa hồng</th><th class="n">Bán · Đánh giá</th><th></th></tr>${results.map((o) => `<tr>
+<td>${o.product_link ? `<a href="${esc(o.product_link)}" target="_blank" rel="noopener">${esc(o.product_name)}</a>` : esc(o.product_name)}<br><small>${esc(o.shop_name)} · ${esc(o.keyword)}</small>${o.has_post ? ' <span class="pill acc">đã có bài</span>' : ""}</td>
+<td class="n">${vnd(o.price_min)}${o.discount_rate ? `<br><small>-${o.discount_rate}%</small>` : ""}</td>
+<td class="n">${(o.commission_rate * 100).toFixed(1)}%<br><small>≈ ${vnd(o.est_commission)}${o.seller_rate > 0 ? " · Xtra" : ""}</small></td>
+<td class="n">${Number(o.sales).toLocaleString("vi-VN")}<br><small>${o.rating}★</small></td>
+<td class="n"><form method="post" action="/posts/new" class="inline"><input type="hidden" name="item_id" value="${esc(o.item_id)}"><button class="sm${o.has_post ? " g" : ""}">Tạo bài</button></form>
+<form method="post" action="/offers/hide" class="inline"><input type="hidden" name="item_id" value="${esc(o.item_id)}"><button class="g sm" title="Ẩn sản phẩm này">Ẩn</button></form></td></tr>`).join("")}</table></div>`;
+}
+
+// ================= Bài viết =================
+
+const POST_TABS: [string, string][] = [["draft", "Nháp"], ["approved", "Đã duyệt"], ["posted", "Đã đăng"]];
+const SCHED_PILL: Record<string, [string, string]> = {
+  pending: ["chờ đăng", "acc"], running: ["đang đăng", "acc"], done: ["đã đăng", "ok"], dry: ["đã chạy thử", "warn"], failed: ["lỗi", "bad"],
+};
+
+export async function postsPage(env: Env, tab = "") {
   await ensureScheduleTable(env);
+  const cnt = await q1(env, "SELECT SUM(status='draft') draft, SUM(status='approved') approved, SUM(status='posted') posted FROM posts");
+  const cur = POST_TABS.some(([k]) => k === tab) ? tab : cnt.draft ? "draft" : cnt.approved ? "approved" : "draft";
+  const tabs = `<nav class="tabs">${POST_TABS.map(([k, t]) => `<a href="/posts?s=${k}"${k === cur ? ' class="on"' : ""}>${t} <span class="mut">${cnt[k] ?? 0}</span></a>`).join("")}</nav>`;
   const { results } = await env.DB.prepare(
-    `SELECT p.*, o.product_name,
-       (SELECT GROUP_CONCAT(platform || ':' || status, ',') FROM schedules s WHERE s.post_id=p.id AND s.status IN ('pending','running','done','dry','failed')) sched
-     FROM posts p LEFT JOIN offers o ON o.item_id=p.item_id
-     WHERE p.status IN ('draft','approved','posted') ORDER BY CASE p.status WHEN 'draft' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, p.id DESC LIMIT 100`,
-  ).all<any>();
-  if (!results?.length) return `<div class="card">Chưa có bài. Vào <a href="/offers">Sản phẩm</a> và bấm tên kênh để tạo bài nháp.</div>`;
+    `SELECT p.*, o.product_name, o.product_link,
+       (SELECT GROUP_CONCAT(platform || '|' || status, ',') FROM schedules s WHERE s.post_id=p.id AND s.status IN ('pending','running','done','dry','failed')) sched
+     FROM posts p LEFT JOIN offers o ON o.item_id=p.item_id WHERE p.status=? ORDER BY p.id DESC LIMIT 50`,
+  ).bind(cur).all<any>();
+  if (!results?.length) {
+    const msg = cur === "draft" ? `Không có bài nháp. Vào <a href="/offers">Sản phẩm</a> bấm "Tạo bài", hoặc ${act("/run/auto", "Tạo bài tự động", "sm")}` : "Chưa có bài ở mục này.";
+    return `${tabs}<div class="card">${empty(msg)}</div>`;
+  }
+  const s = await getSettings(env);
   const plats = await targets(env);
-  return results.map((p) => {
+  const names = await labelMap(env);
+  const defaults = new Set((s.auto_targets ?? "").split(",").filter(Boolean));
+  const isDefault = (k: string, ready: boolean) => ready && (defaults.size ? defaults.has(k) : true);
+  return tabs + results.map((p) => {
+    const sched: [string, string][] = p.sched ? String(p.sched).split(",").map((x: string) => x.split("|") as [string, string]) : [];
+    const doneOn = new Set(sched.filter(([, st]) => st === "pending" || st === "running" || st === "done").map(([k]) => k));
+    const pills = sched.map(([k, st]) => `<span class="pill ${SCHED_PILL[st]?.[1] ?? ""}">${esc(names[k] ?? k)}: ${SCHED_PILL[st]?.[0] ?? esc(st)}</span>`).join(" ");
+    const boxes = plats.map((t) => {
+      const taken = doneOn.has(t.key);
+      return `<label title="${taken ? "Đã có lịch hoặc đã đăng thật" : t.ready ? "" : "Chưa có khoá"}"><input type="checkbox" name="platform" value="${esc(t.key)}"${!taken && isDefault(t.key, t.ready) ? " checked" : ""}${taken || !t.ready ? " disabled" : ""}> ${esc(t.label)}</label>`;
+    }).join("");
     const share = shareLinks(p.body ?? "", p.short_link ?? "").map(([n, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(n)}</a>`).join("");
-    const opts = plats.map((t) => `<option value="${esc(t.key)}"${t.key === p.channel ? " selected" : ""}>${esc(t.label)}${t.ready ? "" : " (chưa có khoá)"}</option>`).join("");
-    const sched = p.status === "approved" || p.status === "posted" ? `<form method="post" action="/posts/${p.id}/schedule" class="row" style="margin-top:8px">
-<select name="platform" aria-label="Nền tảng">${opts}</select><input type="datetime-local" name="when" aria-label="Giờ đăng (giờ Việt Nam)">
-<button>Lên lịch</button><button class="g" formaction="/posts/${p.id}/publish">Đăng ngay</button></form>
-<small>Để trống giờ thì tự xếp vào khung giờ trống gần nhất.</small>` : "";
-    const tags = p.sched ? String(p.sched).split(",").map((x: string) => `<span class="tag">${esc(x)}</span>`).join(" ") : "";
-    return `<div class="card"><b>#${p.id} · ${esc(p.channel)} · ${esc(p.status)}</b> ${tags} <small>${esc(p.product_name)} · giá kiểm tra ${esc(vnDate(p.checked_at))}</small>
-<form method="post" action="/posts/${p.id}/save"><textarea name="body">${esc(p.body)}</textarea>
-<small>Link: ${esc(p.short_link)} · sub-ID: ${esc(p.sub_ids)}</small><p class="row">
-<button name="status" value="${p.status}">Lưu</button>
-${p.status === "draft" ? `<button name="status" value="approved">Duyệt</button>` : ""}
-${p.status !== "posted" ? `<button name="status" value="posted">Đã đăng</button>` : ""}
-<button name="status" value="removed" class="g">Xoá</button></p></form>
-<div class="sh" aria-label="Chia sẻ thủ công"><small>Chia sẻ tay:</small>${share}</div>${sched}</div>`;
+    const primary = cur === "draft" ? "Duyệt &amp; xếp lịch" : "Xếp lịch";
+    return `<article class="card"><div class="row sp"><div><b>${p.product_link ? `<a href="${esc(p.product_link)}" target="_blank" rel="noopener">${esc(p.product_name ?? "Sản phẩm")}</a>` : esc(p.product_name ?? "Sản phẩm")}</b>
+<br><small>Bài #${p.id} · kênh ${esc(p.channel)} · giá kiểm tra ${esc(vnDate(p.checked_at))}</small></div><div class="row">${pills}</div></div>
+<form method="post" action="/posts/${p.id}/queue"><input type="hidden" name="tab" value="${cur}">
+<textarea name="body" aria-label="Nội dung bài">${esc(p.body)}</textarea>
+<small>Link: ${esc(p.short_link)} · sub-ID: ${esc(p.sub_ids)}</small>
+${plats.length ? `<fieldset><legend>Đăng lên</legend><div class="chk">${boxes}</div></fieldset>` : `<p class="mut">Chưa có nơi đăng. <a href="/social">Kết nối mạng xã hội</a></p>`}
+<div class="row"><button name="mode" value="slot" title="Tự chọn khung giờ trống gần nhất">${primary}</button>
+<button class="g" name="mode" value="now" data-confirm="Đăng ngay lên các nơi đã chọn?">Đăng ngay</button>
+<button class="g" name="mode" value="save">Lưu</button>
+<details class="inline"><summary>Hẹn giờ cụ thể</summary><div class="row"><input type="datetime-local" name="when" aria-label="Giờ đăng (giờ Việt Nam)" style="flex:0 1 230px"><button class="g" name="mode" value="time">Hẹn giờ</button></div></details>
+<span style="margin-left:auto"></span><button class="g d" name="mode" value="remove" data-confirm="Xoá bài này và huỷ các lịch chưa đăng?">Xoá</button></div></form>
+<details><summary>Chia sẻ tay (Zalo, X, LinkedIn...)</summary><div class="sh">${share}</div></details></article>`;
   }).join("");
 }
 
+// ================= Lịch đăng =================
+
 export async function schedulePage(env: Env) {
   await ensureScheduleTable(env);
-  const s = await getSettings(env);
   const q = (sql: string) => env.DB.prepare(sql).all<any>();
-  const { results: up } = await q(`SELECT s.*, p.body FROM schedules s LEFT JOIN posts p ON p.id=s.post_id WHERE s.status IN ('pending','running') ORDER BY s.run_at LIMIT 100`);
-  const { results: past } = await q(`SELECT s.* FROM schedules s WHERE s.status NOT IN ('pending','running') ORDER BY COALESCE(s.done_at, s.run_at) DESC LIMIT 50`);
+  const { results: up } = await q(`SELECT s.*, p.body FROM schedules s LEFT JOIN posts p ON p.id=s.post_id WHERE s.status IN ('pending','running') ORDER BY s.run_at LIMIT 200`);
+  const { results: bad } = await q(`SELECT s.*, p.body FROM schedules s LEFT JOIN posts p ON p.id=s.post_id WHERE s.status='failed' ORDER BY COALESCE(s.done_at, s.run_at) DESC LIMIT 30`);
+  const { results: past } = await q(`SELECT s.* FROM schedules s WHERE s.status IN ('done','dry','cancelled') ORDER BY COALESCE(s.done_at, s.run_at) DESC LIMIT 40`);
   const names = await labelMap(env);
-  const st = (await targets(env)).map((t) => `<tr><td>${esc(t.label)}</td><td>${t.ready ? "Sẵn sàng" : `<small>Thiếu ${esc(missingKeys[t.key] ?? "khoá")}</small>`}</td></tr>`).join("");
-  const dry = env.DRY_RUN !== "0" ? `<div class="warn">Đang ở chế độ thử (DRY_RUN=1): lịch vẫn chạy nhưng không đăng thật. Khi đã kiểm tra kết nối ổn, đổi biến DRY_RUN thành "0".</div>` : "";
-  return `${dry}<div class="card"><div class="row" style="justify-content:space-between"><b>Kết nối mạng xã hội</b>
-<div class="row"><form method="post" action="/social/check"><button class="g">Kiểm tra kết nối</button></form>
-<form method="post" action="/schedule/run"><button>Chạy lịch đến giờ</button></form></div></div>
-<div class="tw"><table style="min-width:0">${st}</table></div>
-<small>Đăng nhập Facebook để chọn Page ở trang <a href="/social">Mạng XH</a>.</small><br>
-<small>Khung giờ đăng: ${esc(s.post_slots || "09:00,20:00")} · tối đa ${esc(s.max_per_day || "6")} bài/ngày mỗi nền tảng (sửa ở <a href="/settings">Cài đặt</a>).</small></div>
-<div class="card"><b>Sắp đăng</b><div class="tw"><table><tr><th>Lúc (giờ VN)</th><th>Nền tảng</th><th>Bài</th><th>Ghi chú</th><th></th></tr>${(up ?? []).map((r) =>
-  `<tr><td>${esc(vnDate(r.run_at))}</td><td>${esc(names[r.platform] ?? r.platform)}</td><td>#${r.post_id} <small>${esc(String(r.body ?? "").slice(0, 60))}</small></td><td><small>${esc(r.last_error ?? "")}</small></td>
-<td>${r.status === "pending" ? `<form method="post" action="/schedule/${r.id}/cancel"><button class="g">Huỷ</button></form>` : "đang đăng"}</td></tr>`).join("") || `<tr><td colspan="5"><small>Chưa có lịch. Duyệt bài ở <a href="/posts">Bài chờ duyệt</a> rồi bấm Lên lịch.</small></td></tr>`}</table></div></div>
-<div class="card"><b>Đã chạy</b><div class="tw"><table><tr><th>Lúc</th><th>Nền tảng</th><th>Bài</th><th>Kết quả</th></tr>${(past ?? []).map((r) =>
-  `<tr><td>${esc(vnDate(r.done_at ?? r.run_at))}</td><td>${esc(names[r.platform] ?? r.platform)}</td><td>#${r.post_id}</td><td>${r.status === "done" ? "✅ " : r.status === "failed" ? "❌ " : ""}${esc(r.status)}${r.external_url ? ` · <a href="${esc(r.external_url)}" target="_blank" rel="noopener noreferrer">xem bài</a>` : ""}<br><small>${esc(r.last_error ?? "")}</small></td></tr>`).join("")}</table></div></div>`;
+  const day = (t: number) => new Date((t + 7 * 3600) * 1000).toLocaleDateString("vi-VN", { timeZone: "UTC", weekday: "long", day: "2-digit", month: "2-digit" });
+  const hm = (t: number) => new Date((t + 7 * 3600) * 1000).toISOString().slice(11, 16);
+  let lastDay = "";
+  const upRows = (up ?? []).map((r) => {
+    const d = day(r.run_at);
+    const sep = d !== lastDay ? `<tr><td colspan="4" class="day">${esc(d)}</td></tr>` : "";
+    lastDay = d;
+    return `${sep}<tr><td>${hm(r.run_at)}</td><td>${esc(names[r.platform] ?? r.platform)}</td><td><a href="/posts?s=approved">#${r.post_id}</a> <small>${esc(String(r.body ?? "").slice(0, 70))}</small>${r.last_error ? `<br><small>${esc(r.last_error)}</small>` : ""}</td>
+<td class="n">${r.status === "pending" ? act(`/schedule/${r.id}/cancel`, "Huỷ", "g sm") : '<span class="pill acc">đang đăng</span>'}</td></tr>`;
+  }).join("");
+  const badCard = bad?.length ? `<div class="card" id="loi"><h2>Lỗi cần xem <span class="pill bad">${bad.length}</span></h2><div class="tw"><table>${bad.map((r) =>
+    `<tr><td><small>${esc(vnDate(r.done_at ?? r.run_at))}</small></td><td>${esc(names[r.platform] ?? r.platform)}</td><td>#${r.post_id} <small>${esc(String(r.body ?? "").slice(0, 50))}</small><br><span class="err">${esc(r.last_error ?? "")}</span></td>
+<td class="n">${act(`/schedule/${r.id}/retry`, "Thử lại", "sm")}</td></tr>`).join("")}</table></div></div>` : "";
+  return `${badCard}<div class="card"><h2>Sắp đăng <span class="pill">${up?.length ?? 0}</span></h2>${upRows
+    ? `<div class="tw"><table><tr><th>Giờ</th><th>Nơi đăng</th><th>Bài</th><th></th></tr>${upRows}</table></div>`
+    : empty(`Chưa có lịch. Vào <a href="/posts">Bài viết</a>, tick nơi đăng rồi bấm "Duyệt &amp; xếp lịch".`)}</div>
+<div class="card" id="da-chay"><h2>Đã chạy</h2>${past?.length ? `<div class="tw"><table><tr><th>Lúc</th><th>Nơi đăng</th><th>Bài</th><th>Kết quả</th></tr>${past.map((r) =>
+    `<tr><td><small>${esc(vnDate(r.done_at ?? r.run_at))}</small></td><td>${esc(names[r.platform] ?? r.platform)}</td><td>#${r.post_id}</td><td><span class="pill ${SCHED_PILL[r.status]?.[1] ?? ""}">${SCHED_PILL[r.status]?.[0] ?? (r.status === "cancelled" ? "đã huỷ" : esc(r.status))}</span>${r.external_url ? ` <a href="${esc(r.external_url)}" target="_blank" rel="noopener noreferrer">xem bài</a>` : ""}</td></tr>`).join("")}</table></div>` : empty("Chưa có bài nào chạy.")}</div>`;
 }
+
+// ================= Đơn & hoa hồng =================
 
 export async function reportPage(env: Env, days = 30) {
   const since = Math.floor(Date.now() / 1000) - days * 86400;
+  const tot = await q1(env, "SELECT COUNT(DISTINCT order_id) o, COALESCE(SUM(actual_amount),0) gmv, COALESCE(SUM(item_commission),0) c FROM conversions WHERE purchase_time>?", since);
   const by = async (col: string) => (await env.DB.prepare(
     `SELECT ${col} k, COUNT(DISTINCT order_id) o, SUM(actual_amount) gmv, SUM(item_commission) c FROM conversions
      WHERE purchase_time > ? GROUP BY ${col} ORDER BY c DESC LIMIT 30`).bind(since).all<any>()).results ?? [];
-  const tbl = (title: string, rows: any[]) => `<div class="card"><b>${title}</b><div class="tw"><table><tr><th></th><th>Đơn</th><th>Doanh số</th><th>Hoa hồng</th></tr>${rows.map((r) =>
-    `<tr><td>${esc(r.k || "(trống)")}</td><td>${r.o}</td><td>${vnd(r.gmv ?? 0)}</td><td>${vnd(r.c ?? 0)}</td></tr>`).join("")}</table></div></div>`;
-  const { results: recent } = await env.DB.prepare("SELECT * FROM conversions ORDER BY purchase_time DESC LIMIT 50").all<any>();
-  return `<p><small>${days} ngày gần nhất. Hoa hồng là số Shopee báo, chưa trừ thuế và đơn huỷ.</small></p>
-${tbl("Theo kênh (sub1)", await by("sub1"))}${tbl("Theo ngách (sub2)", await by("sub2"))}${tbl("Theo bài (sub3)", await by("sub3"))}
-<div class="card"><b>Đơn gần đây</b><div class="tw"><table><tr><th>Lúc</th><th>Sản phẩm</th><th>Trạng thái</th><th>Hoa hồng</th><th>sub-ID</th></tr>${(recent ?? []).map((r) =>
-  `<tr><td>${esc(vnDate(r.purchase_time))}</td><td>${esc(r.item_name)}</td><td>${esc(r.order_status)}</td><td>${vnd(r.item_commission)}</td><td><small>${esc(r.utm_content)}</small></td></tr>`).join("")}</table></div></div>`;
+  const tbl = (title: string, rows: any[]) => `<div class="card"><h2>${title}</h2>${rows.length ? `<div class="tw"><table><tr><th></th><th class="n">Đơn</th><th class="n">Doanh số</th><th class="n">Hoa hồng</th></tr>${rows.map((r) =>
+    `<tr><td>${esc(r.k || "(trống)")}</td><td class="n">${r.o}</td><td class="n">${vnd(r.gmv ?? 0)}</td><td class="n">${vnd(r.c ?? 0)}</td></tr>`).join("")}</table></div>` : empty("Chưa có đơn.")}</div>`;
+  const { results: recent } = await env.DB.prepare("SELECT * FROM conversions WHERE purchase_time>? ORDER BY purchase_time DESC LIMIT 50").bind(since).all<any>();
+  const tabs = `<nav class="tabs">${[7, 30, 90].map((d) => `<a href="/report?d=${d}"${d === days ? ' class="on"' : ""}>${d} ngày</a>`).join("")}</nav>`;
+  return `${tabs}<div class="kpi"><div><small>Đơn</small><b>${tot.o}</b></div><div><small>Doanh số</small><b>${vnd(tot.gmv)}</b></div><div><small>Hoa hồng ước tính</small><b>${vnd(tot.c)}</b></div></div>
+<p class="mut" style="margin-top:-4px">Hoa hồng là số Shopee báo, chưa trừ thuế và đơn huỷ. Báo cáo tự cập nhật lúc 23:30 mỗi ngày.</p>
+<div class="grid2">${tbl("Theo kênh (sub1)", await by("sub1"))}${tbl("Theo ngách (sub2)", await by("sub2"))}</div><div style="height:14px"></div>
+${tbl("Theo bài (sub3)", await by("sub3"))}
+<div class="card"><h2>Đơn gần đây</h2>${recent?.length ? `<div class="tw"><table><tr><th>Lúc</th><th>Sản phẩm</th><th>Trạng thái</th><th class="n">Hoa hồng</th><th>sub-ID</th></tr>${recent.map((r) =>
+  `<tr><td><small>${esc(vnDate(r.purchase_time))}</small></td><td>${esc(r.item_name)}</td><td>${esc(r.order_status)}</td><td class="n">${vnd(r.item_commission)}</td><td><small>${esc(r.utm_content)}</small></td></tr>`).join("")}</table></div>` : empty("Chưa có đơn trong khoảng này.")}</div>`;
 }
 
-export const SETTING_LABELS: [string, string][] = [
-  ["keywords", "Từ khoá quét (cách nhau dấu phẩy)"], ["niche", "Mã ngách (sub2, chỉ chữ và số)"],
-  ["channels", "Kênh (sub1): fb, th, web, zl, tt, sv"], ["min_rating", "Đánh giá tối thiểu"],
-  ["min_sales", "Lượt bán tối thiểu"], ["per_run", "Số sản phẩm mỗi lần quét mỗi từ khoá (tối đa 50)"],
-  ["xtra_only", "Chỉ lấy sản phẩm có hoa hồng Xtra (1 = có)"], ["use_llm", "Dùng AI viết bài (1 = có, cần LLM_*)"],
-  ["post_slots", "Khung giờ đăng tự động, giờ VN (vd 09:00,12:30,20:00)"], ["max_per_day", "Số bài tối đa mỗi ngày cho mỗi nền tảng"],
+// ================= Cài đặt =================
+
+export type SettingType = "text" | "number" | "bool" | "targets";
+export interface SettingDef { key: string; label: string; type: SettingType; hint?: string; min?: number; max?: number; def?: string }
+export const SETTING_GROUPS: { id: string; title: string; intro: string; items: SettingDef[] }[] = [
+  { id: "tim", title: "Tìm sản phẩm", intro: "Mỗi 2 giờ ứng dụng tìm sản phẩm theo các từ khoá này và giữ lại sản phẩm đạt điều kiện.", items: [
+    { key: "keywords", label: "Từ khoá", type: "text", hint: "Cách nhau bằng dấu phẩy, ví dụ: khăn giấy, túi thơm" },
+    { key: "min_rating", label: "Đánh giá tối thiểu", type: "number", min: 0, max: 5, def: "4.7" },
+    { key: "min_sales", label: "Lượt bán tối thiểu", type: "number", min: 0, max: 1000000, def: "100" },
+    { key: "per_run", label: "Số sản phẩm mỗi từ khoá mỗi lần quét", type: "number", min: 1, max: 50, def: "20" },
+    { key: "xtra_only", label: "Chỉ lấy sản phẩm có hoa hồng Xtra của shop", type: "bool" },
+  ] },
+  { id: "viet", title: "Viết bài", intro: "Bài được viết theo mẫu có sẵn, hoặc nhờ AI viết lại nếu anh bật và đặt khoá AI.", items: [
+    { key: "niche", label: "Mã ngách (sub2)", type: "text", hint: "Chỉ chữ và số, dùng để xem hoa hồng theo ngách" },
+    { key: "channels", label: "Mã kênh (sub1)", type: "text", hint: "Mã đầu tiên dùng cho bài mới. Ví dụ: fb,th,tg,zl" },
+    { key: "use_llm", label: "Dùng AI viết lại bài (cần LLM_BASE_URL, LLM_MODEL, LLM_API_KEY)", type: "bool" },
+  ] },
+  { id: "tu-dong", title: "Tự động", intro: "Sau mỗi lần quét, ứng dụng tự chọn sản phẩm điểm cao (khác shop nhau, chưa có bài trong 14 ngày) để tạo bài.", items: [
+    { key: "auto_draft", label: "Số bài tự tạo sau mỗi lần quét", type: "number", min: 0, max: 20, def: "0", hint: "0 = tắt. Đang có từ 30 bài nháp chờ duyệt thì tạm dừng tạo thêm." },
+    { key: "auto_schedule", label: "Tự duyệt và xếp lịch bài tự tạo (không chờ anh duyệt)", type: "bool" },
+    { key: "auto_targets", label: "Nơi đăng mặc định", type: "targets", hint: "Dùng cho bài tự tạo và được tick sẵn ở trang Bài viết. Không chọn nơi nào = mọi nơi đã sẵn sàng." },
+    { key: "post_slots", label: "Khung giờ đăng (giờ Việt Nam)", type: "text", def: "09:00,20:00", hint: "Ví dụ: 09:00,12:30,20:00. Bài xếp lịch tự động vào giờ trống gần nhất, cách nhau ít nhất 30 phút." },
+    { key: "max_per_day", label: "Số bài tối đa mỗi ngày cho mỗi nơi đăng", type: "number", min: 1, max: 50, def: "6", hint: "Vượt quá thì bài tự dời sang ngày hôm sau." },
+  ] },
 ];
+export const SETTING_DEFS = SETTING_GROUPS.flatMap((g) => g.items);
 
 export async function settingsPage(env: Env) {
   const s = await getSettings(env);
-  return `<form method="post" action="/settings" class="card">${SETTING_LABELS.map(([k, label]) =>
-    `<label>${esc(label)}<input name="${k}" value="${esc(s[k])}"></label>`).join("")}
-<button>Lưu cài đặt</button></form>
-${await keysCard(env)}`;
+  const tg = await targets(env);
+  const field = (d: SettingDef) => {
+    const v = s[d.key] ?? d.def ?? "";
+    if (d.type === "bool") return `<label class="row" style="flex-wrap:nowrap"><input type="checkbox" name="${d.key}" value="1"${v === "1" ? " checked" : ""}> <span>${esc(d.label)}</span></label>`;
+    if (d.type === "targets") {
+      const want = new Set(v.split(",").filter(Boolean));
+      return `<fieldset><legend>${esc(d.label)}</legend>${tg.length ? `<div class="chk">${tg.map((t) => `<label><input type="checkbox" name="${d.key}" value="${esc(t.key)}"${want.has(t.key) ? " checked" : ""}> ${esc(t.label)}${t.ready ? "" : " <small>(chưa có khoá)</small>"}</label>`).join("")}</div>` : '<p class="mut">Chưa có nơi đăng. <a href="/social">Kết nối</a></p>'}<small>${esc(d.hint ?? "")}</small></fieldset>`;
+    }
+    const num = d.type === "number" ? ` type="number" step="any"${d.min !== undefined ? ` min="${d.min}"` : ""}${d.max !== undefined ? ` max="${d.max}"` : ""}` : "";
+    return `<label>${esc(d.label)}<input name="${d.key}" value="${esc(v)}"${num}>${d.hint ? `<small>${esc(d.hint)}</small>` : ""}</label>`;
+  };
+  const groups = SETTING_GROUPS.map((g) => `<div class="card" id="${g.id}"><h2>${g.title}</h2><p class="mut" style="margin-top:-4px">${esc(g.intro)}</p>${g.items.map(field).join("")}</div>`).join("");
+  const mode = `<div class="card" id="che-do"><h2>Chế độ chạy</h2><ul class="steps">
+<li><span><b>Dữ liệu Shopee</b><br><small>${isMock(env) ? "Đang dùng dữ liệu giả. Khi Shopee duyệt Affiliate Open API: đặt SHOPEE_APP_ID, SHOPEE_SECRET (loại Secret) và đổi MOCK thành 0." : "Đang lấy dữ liệu thật từ Shopee."}</small></span>${isMock(env) ? '<span class="pill warn">Giả</span>' : '<span class="pill ok">Thật</span>'}</li>
+<li><span><b>Đăng bài</b><br><small>${env.DRY_RUN !== "0" ? "Chế độ thử: lịch vẫn chạy nhưng không đăng thật. Khi đã kiểm tra kết nối ổn, đổi DRY_RUN thành 0." : "Đang đăng thật lên các nơi đã kết nối."}</small></span>${env.DRY_RUN !== "0" ? '<span class="pill warn">Thử</span>' : '<span class="pill ok">Thật</span>'}</li></ul>
+<small>Hai biến MOCK và DRY_RUN đổi ở Cloudflare: Worker → Settings → Variables and secrets. Deploy từ GitHub không ghi đè.</small></div>`;
+  return `<form method="post" action="/settings">${groups}<div class="card row sp" style="position:sticky;bottom:10px;z-index:3"><small>Thay đổi có hiệu lực ngay ở lần chạy tự động tiếp theo.</small><button>Lưu cài đặt</button></div></form>
+${mode}<div id="khoa">${await keysCard(env)}</div>`;
 }
 
-export async function logsPage(env: Env) {
-  const { results } = await env.DB.prepare("SELECT * FROM runs ORDER BY id DESC LIMIT 100").all<any>();
-  return `<div class="card">${runsTable(results ?? [])}</div>`;
+// ================= Nhật ký =================
+
+export async function logsPage(env: Env, onlyErr = false) {
+  const { results } = await env.DB.prepare(`SELECT * FROM runs ${onlyErr ? "WHERE ok=0" : ""} ORDER BY id DESC LIMIT 150`).all<any>();
+  const tabs = `<nav class="tabs"><a href="/logs"${onlyErr ? "" : ' class="on"'}>Tất cả</a><a href="/logs?f=err"${onlyErr ? ' class="on"' : ""}>Chỉ lỗi</a></nav>`;
+  return `${tabs}<div class="card">${results?.length ? runsTable(results) : empty("Chưa có gì.")}</div>`;
 }
+
+const runsTable = (rows: any[]) => `<div class="tw"><table><tr><th>Lúc</th><th>Việc</th><th>Kết quả</th></tr>${rows.map((r) =>
+  `<tr><td><small>${esc(vnDate(r.started_at))}</small></td><td>${esc(JOB_NAMES[r.job] ?? r.job)}</td><td>${r.ok ? "" : '<span class="pill bad">Lỗi</span> '}${esc(r.message)}</td></tr>`).join("")}</table></div>`;
+
+// ================= Khoá =================
 
 /** Bảng tên khoá trên Cloudflare: chỉ cho biết đã đặt hay chưa, không bao giờ hiện giá trị. */
 export async function keysCard(env: Env) {
   const raw = env as unknown as Record<string, unknown>;
   const hasPages = (await listAccounts(env, "fb")).length > 0;
   const manualFb = (k: string) => hasPages && (k === "FB_PAGE_ID" || k === "FB_PAGE_TOKEN");
-  const rows = SECRET_KEYS.map(([k, d]) => `<tr><td><code>${k}</code></td><td>${!isUnset(raw[k]) ? "Đã đặt" : manualFb(k) ? "<small>Không cần, đã đăng nhập Page</small>" : `<small>Chưa đặt</small>`}</td><td><small>${esc(d)}</small></td></tr>`).join("");
-  return `<div class="card"><b>Khoá trên Cloudflare</b><div class="tw"><table><tr><th>Tên</th><th>Trạng thái</th><th>Dùng để</th></tr>
-<tr><td><code>ADMIN_TOKEN</code></td><td>${isUnset(raw.ADMIN_TOKEN) ? "<small>Chưa đặt</small>" : "Đã đặt"}</td><td><small>Mã đăng nhập trang này</small></td></tr>${rows}</table></div>
-<small>Giá trị khoá không bao giờ hiện ở đây. Điền giá trị thật ở Cloudflare: Worker → Settings → Variables and secrets → bấm sửa khoá (loại Secret), hoặc <code>npx wrangler secret put TÊN</code>. Khoá có giá trị tạm <code>CHUA_DAT</code> được coi như chưa đặt.</small></div>`;
+  const st = (k: string) => !isUnset(raw[k]) ? '<span class="pill ok">Đã đặt</span>' : manualFb(k) ? '<span class="pill">Không cần</span>' : '<span class="pill">Chưa đặt</span>';
+  const rows = [["ADMIN_TOKEN", "Mã đăng nhập trang này"], ...SECRET_KEYS].map(([k, d]) => `<tr><td><code>${k}</code><br><small>${esc(d)}</small></td><td class="n">${st(k)}</td></tr>`).join("");
+  return `<div class="card"><h2>Khoá trên Cloudflare</h2><details><summary>Xem ${SECRET_KEYS.length + 1} khoá</summary><div class="tw"><table>${rows}</table></div></details>
+<small>Giá trị khoá không bao giờ hiện ở đây. Điền giá trị thật ở Cloudflare: Worker → Settings → Variables and secrets → sửa khoá (loại Secret). Khoá có giá trị tạm <code>CHUA_DAT</code> được coi như chưa đặt.</small></div>`;
 }
 
+// ================= Kết nối =================
+
 const accRows = (p: OAuthPlatform, rows: Awaited<ReturnType<typeof listAccounts>>) => rows.length
-  ? `<div class="tw"><table style="min-width:0"><tr><th>${p === "fb" ? "Page" : "Kênh"}</th><th>Cập nhật</th><th></th></tr>${rows.map((a) => `<tr><td>${esc(a.name)}<br><small>ID ${esc(a.ext_id)}</small>${p === "fb" && a.selected ? ' <span class="tag">dùng để đăng</span>' : ""}</td>
-<td><small>${esc(vnDate(a.updated_at))}</small></td><td>${p === "fb" ? `<form method="post" action="/social/acc/${a.id}/toggle" class="inline"><button${a.selected ? ' class="g"' : ""}>${a.selected ? "Bỏ chọn" : "Dùng để đăng"}</button></form>` : ""}
-<form method="post" action="/social/acc/${a.id}/remove" class="inline"><button class="g">Gỡ</button></form></td></tr>`).join("")}</table></div>`
-  : `<p><small>Chưa kết nối.</small></p>`;
+  ? `<div class="tw"><table>${rows.map((a) => `<tr><td>${esc(a.name)}<br><small>ID ${esc(a.ext_id)} · cập nhật ${esc(ago(a.updated_at))}</small></td>
+<td class="n">${p === "fb" ? `${a.selected ? '<span class="pill ok">Dùng để đăng</span> ' : ""}<form method="post" action="/social/acc/${a.id}/toggle" class="inline"><button class="sm${a.selected ? " g" : ""}">${a.selected ? "Bỏ chọn" : "Dùng để đăng"}</button></form>` : ""}
+<form method="post" action="/social/acc/${a.id}/remove" class="inline"><button class="g sm d" data-confirm="Gỡ ${esc(a.name)} khỏi ứng dụng?">Gỡ</button></form></td></tr>`).join("")}</table></div>`
+  : `<p class="mut">Chưa kết nối.</p>`;
 
 export async function socialPage(env: Env, origin: string) {
   const card = async (p: OAuthPlatform, intro: string, extra: string) => {
     const rows = await listAccounts(env, p);
     const btn = oauthReady(env, p)
-      ? `<a class="btn" href="/oauth/${p}/start">${rows.length ? "Đăng nhập lại / thêm" : "Đăng nhập"} ${OAUTH_NAMES[p]}</a>`
-      : `<div class="warn">Chưa đặt ${esc(oauthKeys[p])} trên Cloudflare nên chưa đăng nhập được.</div>`;
-    return `<div class="card"><b>${OAUTH_NAMES[p]}</b><p><small>${intro}</small></p>${btn}${accRows(p, rows)}
-<details><summary><small>Cách tạo app ${OAUTH_NAMES[p]}</small></summary><small>${extra}<br>Redirect URI cần khai báo: <code>${esc(redirectUri(origin, p))}</code></small></details></div>`;
+      ? `<a class="btn${rows.length ? " g sm" : ""}" href="/oauth/${p}/start">${rows.length ? "Đăng nhập lại / thêm" : `Đăng nhập ${OAUTH_NAMES[p]}`}</a>`
+      : `<span class="pill">Cần ${esc(oauthKeys[p])}</span>`;
+    return `<div class="card"><h2>${OAUTH_NAMES[p]} ${btn}</h2><p class="mut" style="margin-top:-4px">${intro}</p>${accRows(p, rows)}
+<details><summary>Cách tạo app ${OAUTH_NAMES[p]}</summary><small>${extra}<br>Redirect URI cần khai báo: <code>${esc(redirectUri(origin, p))}</code></small></details></div>`;
   };
-  const fb = await card("fb", "Đăng nhập tài khoản Facebook, ứng dụng lấy danh sách Page anh quản lý. Bật \"Dùng để đăng\" cho Page nào thì Page đó xuất hiện khi lên lịch bài.",
-    "Vào developers.facebook.com → My Apps → Create App (loại Business) → thêm sản phẩm Facebook Login for Business → Settings: dán Redirect URI bên dưới vào Valid OAuth Redirect URIs. Lấy App ID và App Secret ở App settings → Basic, đặt vào FB_APP_ID và FB_APP_SECRET. Quyền cần: pages_show_list, pages_manage_posts, pages_read_engagement (để app ở chế độ Development thì chỉ tài khoản quản trị app đăng nhập được, đủ cho anh dùng).");
-  const yt = await card("yt", "Đăng nhập tài khoản Google để lấy kênh YouTube. Lưu ý: API YouTube chỉ cho tải video lên, không đăng bài chữ hay link như Facebook, nên kênh được lưu sẵn để dùng khi ứng dụng có video.",
-    "Vào console.cloud.google.com → tạo project → APIs & Services → bật YouTube Data API v3 → OAuth consent screen (External, thêm email của anh vào Test users) → Credentials → Create OAuth client ID loại Web application, dán Redirect URI bên dưới. Đặt Client ID và Client Secret vào GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET.");
-  const other = (["th", "tg"] as const).map((k) => `<tr><td>${esc(PLATFORMS[k])}</td><td>${configured(env, k) ? "Đã có khoá" : `<small>Thiếu ${esc(missingKeys[k])}</small>`}</td></tr>`).join("");
-  return `${fb}${yt}<div class="card"><b>Threads và Telegram</b><p><small>Hai nền tảng này dùng khoá đặt trên Cloudflare.</small></p><div class="tw"><table style="min-width:0">${other}</table></div></div>${await keysCard(env)}`;
+  const tg = await targets(env);
+  const ready = tg.filter((t) => t.ready);
+  const summary = `<div class="card"><h2>Nơi đăng đang dùng <span class="pill ${ready.length ? "ok" : "warn"}">${ready.length} sẵn sàng</span></h2>${ready.length
+    ? `<div class="row">${ready.map((t) => `<span class="pill acc">${esc(t.label)}</span>`).join("")}</div>`
+    : '<p class="mut">Chưa có nơi đăng nào. Đăng nhập Facebook bên dưới rồi bấm "Dùng để đăng" cho Page muốn dùng.</p>'}</div>`;
+  const fb = await card("fb", "Đăng nhập Facebook, ứng dụng lấy các Page anh quản lý. Page nào bật \"Dùng để đăng\" sẽ hiện ở trang Bài viết.",
+    "Vào developers.facebook.com → My Apps → Create App (loại Business) → thêm Facebook Login for Business → Settings: dán Redirect URI bên dưới vào Valid OAuth Redirect URIs. Lấy App ID và App Secret ở App settings → Basic, đặt vào FB_APP_ID và FB_APP_SECRET. Quyền cần: pages_show_list, pages_manage_posts, pages_read_engagement.");
+  const yt = await card("yt", "API YouTube chỉ cho tải video lên, không đăng bài chữ hay link, nên kênh được lưu sẵn để dùng khi ứng dụng có video.",
+    "Vào console.cloud.google.com → tạo project → bật YouTube Data API v3 → OAuth consent screen (External, thêm email của anh vào Test users) → Credentials → OAuth client ID loại Web application, dán Redirect URI bên dưới. Đặt Client ID và Client Secret vào GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET.");
+  const other = (["th", "tg"] as const).map((k) => `<tr><td>${esc(PLATFORMS[k])}</td><td class="n">${configured(env, k) ? '<span class="pill ok">Đã có khoá</span>' : `<small>Cần ${esc(missingKeys[k])}</small>`}</td></tr>`).join("");
+  return `${summary}<div class="grid2">${fb}${yt}</div><div style="height:14px"></div>
+<div class="card"><h2>Threads và Telegram</h2><p class="mut" style="margin-top:-4px">Hai nơi này dùng khoá đặt trên Cloudflare (xem ở <a href="/settings#khoa">Cài đặt</a>).</p><div class="tw"><table>${other}</table></div></div>`;
 }
 
 /** Trang chuyển tiếp sau khi Facebook/Google trả về (để cookie đăng nhập được gửi lại). */
@@ -257,5 +476,5 @@ export function bouncePage(msg: string) {
   const n = nonce();
   const to = `/social?m=${encodeURIComponent(msg)}`;
   return html(`${head("Đang quay lại", n).replace("</head>", `<meta http-equiv="refresh" content="0;url=${esc(to)}"></head>`)}<body><main class="lg"><div class="card">
-<p>${esc(msg)}</p><p><a href="${esc(to)}">Quay lại trang Mạng XH</a></p></div></main></body></html>`, n);
+<p>${esc(msg)}</p><p><a href="${esc(to)}">Quay lại trang Kết nối</a></p></div></main></body></html>`, n);
 }

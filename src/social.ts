@@ -168,6 +168,37 @@ export async function schedulePost(env: Env, postId: number, platform: string, w
   return { ok: true, message: `Đã lên lịch bài #${postId} lên ${target.label}`, runAt };
 }
 
+export async function retrySchedule(env: Env, id: number, now = nowSec()) {
+  await ensureScheduleTable(env);
+  const r = await env.DB.prepare("UPDATE schedules SET status='pending', attempts=0, run_at=?, last_error=NULL WHERE id=? AND status='failed'").bind(now, id).run();
+  return r.meta.changes ? "Đã đưa lại vào hàng chờ, sẽ đăng trong lần chạy tới" : "Lịch này không ở trạng thái lỗi";
+}
+
+/** Xếp 1 bài lên nhiều nơi cùng lúc. when = "" thì tự chọn khung giờ trống. */
+export async function queuePost(env: Env, postId: number, platforms: string[], when: string, now = nowSec()) {
+  const ok: string[] = [], bad: string[] = [], ids: number[] = [];
+  for (const p of platforms) {
+    const r = await schedulePost(env, postId, p, when, now);
+    if (r.ok) {
+      ok.push(r.message.replace(/^Đã lên lịch bài #\d+ lên /, ""));
+      const j = await env.DB.prepare("SELECT id FROM schedules WHERE post_id=? AND platform=? AND status='pending' ORDER BY id DESC LIMIT 1").bind(postId, p).first<{ id: number }>();
+      if (j) ids.push(j.id);
+    } else bad.push(r.message);
+  }
+  const parts = [];
+  if (ok.length) parts.push(`Bài #${postId} đã xếp lịch lên ${ok.join(", ")}`);
+  if (bad.length) parts.push(bad.join("; "));
+  return { ok: ok.length > 0, message: parts.join(". ") || "Chưa chọn nơi đăng", ids };
+}
+
+/** Nơi đăng mặc định cho phần tự động: theo cài đặt, không có thì mọi nơi đã sẵn sàng. */
+export async function autoTargets(env: Env, setting = ""): Promise<string[]> {
+  const ready = (await targets(env)).filter((t) => t.ready).map((t) => t.key);
+  const want = setting.split(",").map((x) => x.trim()).filter(Boolean);
+  const picked = want.length ? ready.filter((k) => want.includes(k)) : ready;
+  return picked;
+}
+
 export async function cancelSchedule(env: Env, id: number) {
   await ensureScheduleTable(env);
   const r = await env.DB.prepare("UPDATE schedules SET status='cancelled' WHERE id=? AND status='pending'").bind(id).run();
@@ -292,13 +323,16 @@ export async function publishDue(env: Env, now = nowSec(), onlyId?: number): Pro
   const s = await getSettings(env);
   const maxPerDay = Math.max(1, Math.min(50, Number(s.max_per_day ?? 6) || 6));
   const dry = env.DRY_RUN !== "0";
+  // Việc bị kẹt ở "đang đăng" quá 10 phút (Worker bị ngắt): trả về hàng chờ để thử lại.
+  await env.DB.prepare("UPDATE schedules SET status='pending', last_error='Lần trước bị ngắt giữa chừng, thử lại' WHERE status='running' AND run_at<?").bind(now - 600).run();
   const { results } = onlyId
     ? await env.DB.prepare("SELECT * FROM schedules WHERE id=? AND status='pending'").bind(onlyId).all<any>()
     : await env.DB.prepare("SELECT * FROM schedules WHERE status='pending' AND run_at<=? ORDER BY run_at LIMIT ?").bind(now, MAX_PER_RUN).all<any>();
   let done = 0, failed = 0, moved = 0, tried = 0;
   for (const job of results ?? []) {
     // Giữ chỗ để 2 lần chạy chồng nhau không đăng trùng.
-    const claim = await env.DB.prepare("UPDATE schedules SET status='running', attempts=attempts+1 WHERE id=? AND status='pending'").bind(job.id).run();
+    // run_at = lúc nhận việc, để biết việc nào bị kẹt nếu Worker dừng giữa chừng.
+    const claim = await env.DB.prepare("UPDATE schedules SET status='running', attempts=attempts+1, run_at=? WHERE id=? AND status='pending'").bind(now, job.id).run();
     if (!claim.meta.changes) continue;
     tried++;
     const day = vnDayStart(now);

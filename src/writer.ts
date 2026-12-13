@@ -47,7 +47,7 @@ async function llmBody(env: Env, o: OfferRow, link: string, checkedAt: number, c
   return cleanClaims(`${text.trim()}\n\nGiá lúc kiểm tra: ${vnd(o.price_min)} (${vnDate(checkedAt)})\n${link}\n${DISCLOSURE}`);
 }
 
-export async function createDraft(env: Env, itemId: string, channel: string): Promise<{ ok: boolean; message: string }> {
+export async function createDraft(env: Env, itemId: string, channel: string): Promise<{ ok: boolean; message: string; postId?: number }> {
   const s = await getSettings(env);
   const ch = cleanSub(channel);
   const recent = await env.DB.prepare(
@@ -78,7 +78,7 @@ export async function createDraft(env: Env, itemId: string, channel: string): Pr
       ?? templateBody(o, link, checkedAt, ch);
     await env.DB.prepare("UPDATE posts SET short_link=?, sub_ids=?, body=? WHERE id=?")
       .bind(link, subIds.join("-"), body, postId).run();
-    return { ok: true, message: `Đã tạo bài nháp #${postId} cho kênh ${ch}` };
+    return { ok: true, message: `Đã tạo bài nháp #${postId} cho kênh ${ch}`, postId };
   } catch (e) {
     const msg = `Lỗi tạo bài: ${(e as Error).message}`;
     await logRun(env, "writer", false, msg);

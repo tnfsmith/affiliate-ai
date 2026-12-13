@@ -7,11 +7,12 @@ Khung Cloudflare Worker cho Shopee Affiliate: quét sản phẩm hoa hồng tố
 ## Chức năng
 - **Quét sản phẩm** (mỗi 2 giờ): theo từ khoá, sắp theo hoa hồng và lượt bán, lọc đánh giá/lượt bán, chấm điểm.
 - **Tạo bài nháp** theo kênh: kiểm tra lại giá, tạo link rút gọn với sub-ID `kênh-ngách-pID-ngày`, ghi rõ "Quảng cáo", không dùng "nhất/số 1". Có thể bật AI viết bài (API kiểu OpenAI).
-- **Duyệt trước khi đăng**: bài nằm ở "Bài chờ duyệt", anh sửa và bấm Duyệt. Chỉ bài đã duyệt mới lên lịch được.
+- **Duyệt và xếp lịch một lần**: ở trang "Bài viết" (tab Nháp, Đã duyệt, Đã đăng) mỗi bài có ô tick các nơi đăng, nút "Duyệt & xếp lịch" (tự chọn khung giờ trống), "Đăng ngay", "Lưu", "Hẹn giờ cụ thể" và "Xoá".
+- **Tự tạo bài** (tắt mặc định): Cài đặt → Tự động → "Số bài tự tạo sau mỗi lần quét". Ứng dụng chọn sản phẩm điểm cao, khác shop nhau, chưa có bài trong 14 ngày. Bật thêm "Tự duyệt và xếp lịch" thì bài vào lịch luôn lên các "Nơi đăng mặc định". Đang có từ 30 bài nháp thì tạm dừng tạo thêm.
 - **Chia sẻ tay**: mỗi bài có nút mở sẵn trang chia sẻ của Facebook, Threads, X, Telegram, LinkedIn (anh tự bấm đăng ở đó).
-- **Đăng tự động theo lịch**: Facebook Page, Threads, Telegram. Chọn giờ (giờ VN) hoặc để trống để tự xếp vào khung giờ trống (`post_slots`, mặc định 09:00, 12:30, 20:00), tối đa `max_per_day` bài/ngày mỗi nền tảng. Cron 15 phút một lần đăng các lịch đến giờ, lỗi thì thử lại tối đa 3 lần. Trang "Lịch đăng" có danh sách sắp đăng, huỷ lịch, lịch sử kèm link bài, nút kiểm tra kết nối. Khi `DRY_RUN=1` lịch vẫn chạy nhưng không đăng thật.
+- **Đăng tự động theo lịch**: Facebook Page, Threads, Telegram. Chọn giờ (giờ VN) hoặc để trống để tự xếp vào khung giờ trống (`post_slots`, mặc định 09:00, 12:30, 20:00), tối đa `max_per_day` bài/ngày mỗi nền tảng. Cron 15 phút một lần đăng các lịch đến giờ, lỗi thì thử lại tối đa 3 lần, bài bị ngắt giữa chừng quá 10 phút tự đưa lại hàng chờ. Trang "Lịch đăng" chia theo ngày, có mục "Lỗi cần xem" với nút "Thử lại", và lịch sử kèm link bài. Khi `DRY_RUN=1` lịch vẫn chạy nhưng không đăng thật.
 - **Báo cáo đơn** (23:30 hằng ngày, giờ VN): gom đơn và hoa hồng theo kênh, ngách, bài.
-- **Trang quản lý**: Tổng quan, Sản phẩm, Bài chờ duyệt, Lịch đăng, Đơn & hoa hồng, Cài đặt, Nhật ký. Đăng nhập bằng ADMIN_TOKEN. Chạy tốt trên điện thoại, có nút đổi nền sáng/tối, mỗi trang khoảng 6 KB, không tải file ngoài.
+- **Trang quản lý**: menu chia nhóm Tổng quan · Nội dung (Sản phẩm, Bài viết) · Đăng bài (Lịch đăng, Kết nối) · Kết quả (Đơn & hoa hồng) · Hệ thống (Cài đặt, Nhật ký). Tổng quan có các bước thiết lập còn thiếu, "Việc cần làm" và tình trạng từng việc tự động. Thanh trên cùng luôn hiện "Dữ liệu giả" / "Chế độ thử" / "Đăng thật". Đăng nhập bằng ADMIN_TOKEN. Chạy tốt trên điện thoại, có nút đổi nền sáng/tối, mỗi trang khoảng 6 KB, không tải file ngoài.
 - **Chế độ giả (MOCK=1)**: chạy thử với dữ liệu giả khi chưa có quyền Open API.
 
 ## Chạy thử trên máy
@@ -64,7 +65,7 @@ Kế hoạch đăng nhập bằng tài khoản xem ở [PLAN.md](PLAN.md).
 - **Facebook Page**: `FB_PAGE_ID`, `FB_PAGE_TOKEN`. Token Page lấy từ `GET /me/accounts` bằng token người dùng dài hạn (token này không hết hạn), app Meta cần quyền `pages_manage_posts`, `pages_read_engagement`, `pages_show_list`. Graph API v27.0.
 - **Threads**: `THREADS_TOKEN` (token dài hạn, quyền `threads_basic`, `threads_content_publish`), `THREADS_USER_ID` (bỏ trống thì dùng `me`). Token Threads hết hạn sau 60 ngày: làm mới bằng `GET https://graph.threads.com/refresh_access_token?grant_type=th_refresh_token&access_token=...` rồi cập nhật Secret. Bài Threads tối đa 500 ký tự, Worker tự cắt nhưng giữ link và dòng "Quảng cáo".
 - **Telegram**: `TELEGRAM_BOT_TOKEN` (tạo bằng @BotFather), `TELEGRAM_CHAT_ID` (vd `@tenkenh`, bot phải là admin của kênh).
-Sau khi đặt khoá: vào "Lịch đăng" → "Kiểm tra kết nối", thử vài bài với `DRY_RUN=1`, ổn rồi đổi `DRY_RUN` thành `0`. Cron cần có `*/15 * * * *` (Settings → Trigger events).
+Sau khi đặt khoá: vào "Kết nối" → "Kiểm tra kết nối", thử vài bài với `DRY_RUN=1`, ổn rồi đổi `DRY_RUN` thành `0`. Cron cần có `*/15 * * * *` (Settings → Trigger events).
 
 ### Đăng nhập Facebook và YouTube ngay trong trang quản trị (trang "Mạng XH")
 Các khoá đã có sẵn trên Cloudflare với giá trị tạm `CHUA_DAT` (ứng dụng coi là chưa đặt). Anh chỉ cần bấm vào từng Secret, sửa giá trị thật.
