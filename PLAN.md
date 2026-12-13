@@ -1,0 +1,27 @@
+# Kế hoạch
+
+## Việc để sau: đăng nhập bằng tài khoản (user/pass)
+
+Yêu cầu của anh Thái (13/12/2026), giữ nguyên văn:
+
+> Bổ sung login với user/pass còn đổi pass và thêm user mới thì đòi hỏi phải là user có id=1, phải có Admin_Token xác thực trước các thay đổi này đối với quyền admin id=1, user khác 1 được đổi pass không cần token admin.
+
+### Hướng làm dự kiến
+- Bảng `users` trong D1: `id INTEGER PRIMARY KEY`, `username TEXT UNIQUE`, `pass_hash TEXT`, `salt TEXT`, `created_at`, `updated_at`. User `id=1` là admin.
+- Mật khẩu băm bằng PBKDF2-SHA256 (Web Crypto, salt riêng mỗi user, ~100.000 vòng), không lưu mật khẩu gốc.
+- Đăng nhập: username + password. Giữ cơ chế khoá IP khi sai nhiều lần và phiên ký HMAC đang có, thêm `user_id` vào phiên.
+- Quyền:
+  - Thêm user mới: chỉ user `id=1`, và phải nhập đúng `ADMIN_TOKEN` ngay tại form đó.
+  - Đổi mật khẩu của user `id=1`: phải là chính user `id=1` và nhập đúng `ADMIN_TOKEN`.
+  - User khác `id=1`: tự đổi mật khẩu của mình, chỉ cần mật khẩu cũ, không cần `ADMIN_TOKEN`.
+- Lần đầu chạy (bảng `users` trống): tạo user `id=1` sau khi nhập đúng `ADMIN_TOKEN`.
+- Đổi mật khẩu thì huỷ các phiên cũ của user đó (lưu `session_version` trong bảng `users`).
+- Ghi nhật ký mỗi lần thêm user, đổi mật khẩu, đăng nhập sai.
+
+## Đã làm
+- Trang quản lý: CSS gọn, responsive, nền sáng/tối, không tải file ngoài.
+- Bảo mật: header bảo mật (CSP có nonce, chặn nhúng iframe, HSTS), giới hạn tần suất theo IP, khoá IP 15 phút khi sai mã 5 lần, phiên ký HMAC hết hạn sau 7 ngày, chặn gửi form từ trang khác, giới hạn kích thước dữ liệu, nút chạy quét cách nhau ít nhất 60 giây.
+
+## Có thể làm thêm
+- Gắn Worker vào tên miền riêng trên Cloudflare để bật luật WAF Rate Limiting (gói Free có 1 luật) và tắt địa chỉ workers.dev.
+- Cloudflare Access (Zero Trust, miễn phí tới 50 người) chặn trước cả trang đăng nhập.
