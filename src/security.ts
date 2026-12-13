@@ -36,7 +36,7 @@ export function harden(res: Response, https: boolean): Response {
   if (!h.has("content-security-policy")) h.set("content-security-policy", csp());
   h.set("x-content-type-options", "nosniff");
   h.set("x-frame-options", "DENY");
-  h.set("referrer-policy", "no-referrer");
+  h.set("referrer-policy", "same-origin");
   h.set("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
   h.set("cross-origin-opener-policy", "same-origin");
   h.set("cross-origin-resource-policy", "same-origin");
@@ -131,8 +131,9 @@ export async function checkSession(secret: string | undefined, cookieHeader: str
 
 // ---------- Chống gửi form từ trang khác (CSRF) ----------
 export function sameOrigin(req: Request, origin: string) {
+  // Chrome gửi Origin "null" khi trang đặt Referrer-Policy chặt, nên khi đó xét Sec-Fetch-Site.
   const o = req.headers.get("origin");
-  if (o) return o === origin;
+  if (o && o !== "null") return o === origin;
   const site = req.headers.get("sec-fetch-site");
   if (site) return site === "same-origin" || site === "none";
   const ref = req.headers.get("referer");

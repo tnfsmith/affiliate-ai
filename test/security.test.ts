@@ -32,6 +32,10 @@ test("chống gửi form chéo trang", () => {
   assert.equal(sameOrigin(r({ origin: "https://evil.example" }), o), false);
   assert.equal(sameOrigin(r({ "sec-fetch-site": "cross-site" }), o), false);
   assert.equal(sameOrigin(r({ "sec-fetch-site": "same-origin" }), o), true);
+  // Chrome gửi Origin "null" khi Referrer-Policy là no-referrer: vẫn phải cho qua nếu cùng trang.
+  assert.equal(sameOrigin(r({ origin: "null", "sec-fetch-site": "same-origin" }), o), true);
+  assert.equal(sameOrigin(r({ origin: "null", "sec-fetch-site": "cross-site" }), o), false);
+  assert.equal(sameOrigin(r({ origin: "null" }), o), false);
   assert.equal(sameOrigin(r({}), o), false);
 });
 
