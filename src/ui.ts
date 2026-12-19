@@ -3,7 +3,8 @@
 // một dòng giải thích và nút chính ở góc phải. Trên điện thoại thanh bên thành hàng cuộn ngang.
 import { aiMissing, aiProvider, vnd } from "./writer.ts";
 import { DEFAULT_COUNT, LEAD_DAYS, PHASE_LABEL, SIZE_LABEL, THEMES, campaignKeywords, ddmm, ensurePlanTables, hhmm, upcoming, vnDay } from "./campaigns.ts";
-import { getSettings, isMock, vnDate } from "./settings.ts";
+import { getSettings, vnDate } from "./settings.ts";
+import { CONVERSION_PAGE, CUSTOM_LINK_PAGE, LINK_PH, linkMode, subIdList } from "./manual.ts";
 import { csp, nonce } from "./security.ts";
 import { PLATFORMS, configured, ensureScheduleTable, labelMap, missingKeys, shareLinks, targets } from "./social.ts";
 import { OAUTH_NAMES, type OAuthPlatform, listAccounts, oauthKeys, oauthReady, redirectUri } from "./oauth.ts";
@@ -191,8 +192,10 @@ function html(markup: string, n: string, status = 200) {
 const q1 = async (env: Env, sql: string, ...b: unknown[]) => (await env.DB.prepare(sql).bind(...b).first<any>()) ?? {};
 
 /** Chip chế độ chạy ở thanh trên cùng: anh luôn biết đang dữ liệu giả hay đang đăng thật. */
-function modeChips(env: Env) {
-  const mock = isMock(env) ? `<a class="pill warn" href="/settings#che-do" title="Chưa gọi Shopee thật">Dữ liệu giả</a>` : "";
+function modeChips(env: Env, s: Record<string, string>) {
+  const m = linkMode(env, s);
+  const mock = m === "mock" ? `<a class="pill warn" href="/settings#che-do" title="Chưa gọi Shopee thật">Dữ liệu giả</a>`
+    : m === "manual" ? `<a class="pill" href="/settings#che-do" title="Tạo link ở trang Custom Link rồi dán vào bài">Dán link tay</a>` : "";
   const dry = env.DRY_RUN !== "0"
     ? `<a class="pill warn" href="/settings#che-do" title="Lịch vẫn chạy nhưng không đăng thật">Chế độ thử</a>`
     : `<a class="pill ok" href="/settings#che-do">Đăng thật</a>`;
@@ -216,7 +219,7 @@ export async function page(env: Env, path: string, body: string, o: PageOpts = {
   return html(`${head(o.title ?? meta.title, n)}<body><header><div class="bar">
 <button id="sb" class="g ib" type="button" aria-label="Thu gọn hoặc mở menu" title="Thu gọn / mở menu">${icon("menu")}</button>
 <a class="sp1" href="/" style="text-decoration:none" aria-label="Opalina Affiliate AI, về Tổng quan">${logo()}</a>
-${modeChips(env)}<button id="tg" class="g ib" type="button" aria-label="Đổi nền sáng/tối">${icon("moon")}</button></div></header>
+${modeChips(env, await getSettings(env))}<button id="tg" class="g ib" type="button" aria-label="Đổi nền sáng/tối">${icon("moon")}</button></div></header>
 <div class="app"><aside aria-label="Menu"><nav>${nav}</nav>
 <div class="foot"><form method="post" action="/logout"><button class="out" title="Thoát" data-confirm="Anh có chắc muốn thoát khỏi trang quản lý không?" data-ok="Thoát"><span class="ic2">${icon("out")}</span><span class="lbl">Thoát</span></button></form></div>
 <div id="rz" class="rz" title="Kéo để đổi độ rộng, bấm đúp để về mặc định" aria-hidden="true"></div></aside><div id="ov"></div>
@@ -274,7 +277,7 @@ export async function dashboard(env: Env) {
     [(env.ADMIN_TOKEN?.length ?? 0) >= 16, "Mã quản trị đủ dài (từ 16 ký tự)", "Đổi ADMIN_TOKEN trên Cloudflare", "/settings#khoa"],
     [!!(s.keywords ?? "").trim(), "Có từ khoá để tìm sản phẩm", "Thêm từ khoá", "/settings#tim"],
     [ready.length > 0, "Có ít nhất 1 nơi đăng sẵn sàng", "Kết nối", "/social"],
-    [!isMock(env), "Kết nối Shopee Affiliate API thật", "Xem cách đặt khoá", "/settings#che-do"],
+    [linkMode(env, s) !== "mock", "Chọn cách lấy link affiliate (dán tay hoặc API)", "Xem chế độ", "/settings#che-do"],
     [clampInt(s.auto_draft, 0, 20, 0) > 0, "Bật tự tạo bài (tuỳ chọn)", "Bật", "/settings#tu-dong"],
     [env.DRY_RUN === "0", "Tắt chế độ thử để đăng thật (làm sau cùng)", "Xem cách đổi", "/settings#che-do"],
   ];
@@ -343,9 +346,20 @@ export async function offersPage(env: Env, kw = "", sort = "score") {
   const stmt = env.DB.prepare(`SELECT o.*, (SELECT COUNT(*) FROM posts p WHERE p.item_id=o.item_id AND p.status!='removed' AND p.created_at>?1) has_post
     FROM offers o WHERE o.status='new' ${where} ORDER BY o.${order} LIMIT 100`);
   const { results } = await (kw ? stmt.bind(since, `%${kw}%`) : stmt.bind(since)).all<any>();
-  const filter = `<form class="card row" role="search"><input name="q" value="${esc(kw)}" placeholder="Lọc theo tên sản phẩm hoặc từ khoá" aria-label="Lọc sản phẩm">
+  const mode = linkMode(env, await getSettings(env));
+  const fake = await q1(env, "SELECT COUNT(*) n FROM offers WHERE status='new' AND product_name LIKE '[Dữ liệu giả]%'");
+  const add = mode === "manual" ? `<details class="card"${results?.length ? "" : " open"}><summary><b>Thêm sản phẩm</b> <small class="mut">dán link sản phẩm Shopee, giá và % hoa hồng xem ở trang Product Offer của affiliate.shopee.vn</small></summary>
+<form method="post" action="/offers/add" class="grid2" style="margin-top:10px">
+<label>Link sản phẩm<input name="url" type="url" required placeholder="https://shopee.vn/...-i.123.456" autocomplete="off"></label>
+<label>Tên sản phẩm<input name="name" required maxlength="200"></label>
+<label>Giá (đ)<input name="price" inputmode="numeric" placeholder="199000"></label>
+<label>Hoa hồng (%)<input name="rate" inputmode="decimal" placeholder="8.5"></label>
+<label>Ngách / từ khoá<input name="keyword" maxlength="60" placeholder="trang sức bạc"></label>
+<div class="row" style="align-items:end"><button>Thêm</button></div></form></details>` : "";
+  const clean = fake.n ? `<div class="note warn">${fake.n} sản phẩm là dữ liệu giả từ lúc chạy thử. ${act("/offers/clear-mock", "Ẩn dữ liệu giả", "sm g", "Ẩn các sản phẩm giả và bỏ các bài nháp có link giả?")}</div>` : "";
+  const filter = `${clean}${add}<form class="card row" role="search"><input name="q" value="${esc(kw)}" placeholder="Lọc theo tên sản phẩm hoặc từ khoá" aria-label="Lọc sản phẩm">
 <select name="sort" aria-label="Sắp xếp">${Object.entries(SORTS).map(([k, [t]]) => `<option value="${k}"${k === sort ? " selected" : ""}>${t}</option>`).join("")}</select><button class="g">Lọc</button></form>`;
-  if (!results?.length) return `${filter}<div class="card">${empty(kw ? "Không có sản phẩm khớp bộ lọc." : `Chưa có sản phẩm. ${act("/run/radar", "Quét ngay", "sm")}`)}</div>`;
+  if (!results?.length) return `${filter}<div class="card">${empty(kw ? "Không có sản phẩm khớp bộ lọc." : mode === "manual" ? "Chưa có sản phẩm. Thêm sản phẩm ở ô phía trên." : `Chưa có sản phẩm. ${act("/run/radar", "Quét ngay", "sm")}`)}</div>`;
   return `${filter}<div class="card tw"><table><tr><th>Sản phẩm</th><th class="n">Giá</th><th class="n">Hoa hồng</th><th class="n">Bán · Đánh giá</th><th></th></tr>${results.map((o) => `<tr>
 <td>${o.product_link ? `<a href="${esc(o.product_link)}" target="_blank" rel="noopener">${esc(o.product_name)}</a>` : esc(o.product_name)}<br><small>${esc(o.shop_name)} · ${esc(o.keyword)}</small>${o.has_post ? ' <span class="pill acc">đã có bài</span>' : ""}</td>
 <td class="n">${vnd(o.price_min)}${o.discount_rate ? `<br><small>-${o.discount_rate}%</small>` : ""}</td>
@@ -361,6 +375,17 @@ const POST_TABS: [string, string][] = [["draft", "Nháp"], ["approved", "Đã du
 const SCHED_PILL: Record<string, [string, string]> = {
   pending: ["chờ đăng", "acc"], running: ["đang đăng", "acc"], done: ["đã đăng", "ok"], dry: ["đã chạy thử", "warn"], failed: ["lỗi", "bad"],
 };
+
+/** Ô dán link affiliate (cách dán tay): link sản phẩm, 5 sub-ID để chép vào trang Custom Link, ô dán link về. */
+function linkPanel(p: any) {
+  const subs = subIdList(p.sub_ids);
+  const missing = !p.short_link || String(p.body ?? "").includes(LINK_PH);
+  if (!missing) return `<small>Link: ${esc(p.short_link)} · sub-ID: ${esc(p.sub_ids)}</small>`;
+  if (p.status === "posted") return "";
+  return `<div class="note warn"><b>Bài chưa có link affiliate.</b> Mở <a href="${CUSTOM_LINK_PAGE}" target="_blank" rel="noopener">Custom Link</a>, dán link sản phẩm và các sub-ID dưới đây, bấm Get Link rồi dán link về ô bên dưới.
+<div class="tw"><table><tr><td>Link sản phẩm</td><td><code>${esc(p.product_link ?? "")}</code></td></tr>${subs.map((x: string, i: number) => `<tr><td>Sub_id${i + 1}</td><td><code>${esc(x)}</code></td></tr>`).join("")}</table></div>
+<div class="row"><input name="aff_link" form="lk${p.id}" type="url" placeholder="https://s.shopee.vn/..." aria-label="Link affiliate" style="flex:1;min-width:220px" autocomplete="off"><button class="sm" form="lk${p.id}">Gắn link</button></div></div>`;
+}
 
 export async function postsPage(env: Env, tab = "") {
   await ensureScheduleTable(env);
@@ -395,7 +420,7 @@ export async function postsPage(env: Env, tab = "") {
 <br><small>Bài #${p.id} · kênh ${esc(p.channel)} · giá kiểm tra ${esc(vnDate(p.checked_at))}</small></div><div class="row">${pills}</div></div>
 <form method="post" action="/posts/${p.id}/queue"><input type="hidden" name="tab" value="${cur}">
 <textarea name="body" aria-label="Nội dung bài">${esc(p.body)}</textarea>
-<small>Link: ${esc(p.short_link)} · sub-ID: ${esc(p.sub_ids)}</small>
+${linkPanel(p)}
 ${plats.length ? `<fieldset><legend>Đăng lên</legend><div class="chk">${boxes}</div></fieldset>` : `<p class="mut">Chưa có nơi đăng. <a href="/social">Kết nối mạng xã hội</a></p>`}
 <div class="row"><button name="mode" value="slot" title="Tự chọn khung giờ trống gần nhất">${primary}</button>
 <button class="g" name="mode" value="now" data-confirm="Đăng ngay lên các nơi đã chọn?">Đăng ngay</button>
@@ -403,6 +428,7 @@ ${plats.length ? `<fieldset><legend>Đăng lên</legend><div class="chk">${boxes
 <button class="g" name="mode" value="ai" title="AI viết lại nội dung, giữ link và giá">${icon("spark")} AI viết lại</button>
 <details class="inline"><summary>Hẹn giờ cụ thể</summary><div class="row"><input type="datetime-local" name="when" aria-label="Giờ đăng (giờ Việt Nam)" style="flex:0 1 230px"><button class="g" name="mode" value="time">Hẹn giờ</button></div></details>
 <span style="margin-left:auto"></span><button class="g d" name="mode" value="remove" data-confirm="Xoá bài này và huỷ các lịch chưa đăng?">Xoá</button></div></form>
+<form method="post" action="/posts/${p.id}/link" id="lk${p.id}" class="inline"></form>
 <details><summary>Chia sẻ tay (Zalo, X, LinkedIn...)</summary><div class="sh">${share}</div></details></article>`;
   }).join("");
 }
@@ -461,7 +487,9 @@ export async function reportPage(env: Env, days = 30) {
     `<tr><td>${esc(r.k || "(trống)")}</td><td class="n">${r.o}</td><td class="n">${vnd(r.gmv ?? 0)}</td><td class="n">${vnd(r.c ?? 0)}</td></tr>`).join("")}</table></div>` : empty("Chưa có đơn.")}</div>`;
   const { results: recent } = await env.DB.prepare("SELECT * FROM conversions WHERE purchase_time>? ORDER BY purchase_time DESC LIMIT 50").bind(since).all<any>();
   const tabs = `<nav class="tabs">${[7, 30, 90].map((d) => `<a href="/report?d=${d}"${d === days ? ' class="on"' : ""}>${d} ngày</a>`).join("")}</nav>`;
-  return `${await affCard(env)}${tabs}<div class="kpi"><div><small>Đơn</small><b>${tot.o}</b></div><div><small>Doanh số</small><b>${vnd(tot.gmv)}</b></div><div><small>Hoa hồng ước tính</small><b>${vnd(tot.c)}</b></div></div>
+  const imp = `<div class="card"><h2>Nhập báo cáo đơn từ Shopee</h2><p class="mut" style="margin-top:-4px">Ở <a href="${CONVERSION_PAGE}" target="_blank" rel="noopener">Conversion Report</a> chọn khoảng ngày, bấm Export, rồi chọn file đó ở đây (CSV, tối đa 5 MB). Đơn trùng được cập nhật, không nhân đôi. Shopee cập nhật dữ liệu lúc 9 giờ sáng mỗi ngày.</p>
+<form method="post" action="/report/import" enctype="multipart/form-data" class="row"><input type="file" name="file" accept=".csv,text/csv" required><button class="sm">Nhập file</button></form></div>`;
+  return `${imp}${await affCard(env)}${tabs}<div class="kpi"><div><small>Đơn</small><b>${tot.o}</b></div><div><small>Doanh số</small><b>${vnd(tot.gmv)}</b></div><div><small>Hoa hồng ước tính</small><b>${vnd(tot.c)}</b></div></div>
 <p class="mut" style="margin-top:-4px">Hoa hồng là số Shopee báo, chưa trừ thuế và đơn huỷ. Báo cáo tự cập nhật lúc 23:30 mỗi ngày.</p>
 <div class="grid2">${tbl("Theo kênh (sub1)", await by("sub1"))}${tbl("Theo ngách (sub2)", await by("sub2"))}</div><div style="height:14px"></div>
 ${tbl("Theo bài (sub3)", await by("sub3"))}
@@ -555,6 +583,8 @@ export const SETTING_GROUPS: { id: string; title: string; intro: string; items: 
     { key: "xtra_only", label: "Chỉ lấy sản phẩm có hoa hồng Xtra của shop", type: "bool" },
   ] },
   { id: "viet", title: "Viết bài", intro: "Bài được viết theo mẫu có sẵn, hoặc nhờ AI viết lại nếu anh bật và đặt khoá AI.", items: [
+    { key: "link_mode", label: "Cách lấy link affiliate khi chưa có Open API", type: "select", def: "manual", options: [["manual", "Dán link tay từ trang Custom Link"], ["mock", "Dữ liệu giả để chạy thử"]],
+      hint: "Shopee không cấp Open API cho tài khoản thường. Có khoá SHOPEE_APP_ID/SHOPEE_SECRET và MOCK=0 thì app tự tạo link." },
     { key: "niche", label: "Mã ngách (sub2)", type: "text", hint: "Chỉ chữ và số, dùng để xem hoa hồng theo ngách" },
     { key: "channels", label: "Mã kênh (sub1)", type: "text", hint: "Mã đầu tiên dùng cho bài mới. Ví dụ: fb,th,tg,zl" },
     { key: "ai_provider", label: "AI viết bài", type: "select", def: "off", options: [["off", "Tắt, dùng mẫu có sẵn"], ["openai", "API kiểu OpenAI (9router, Hermes agent...)"], ["dify", "App Dify"]],
@@ -595,7 +625,7 @@ export async function settingsPage(env: Env) {
   };
   const groups = SETTING_GROUPS.map((g) => `<div class="card" id="${g.id}"><h2>${g.title}</h2><p class="mut" style="margin-top:-4px">${esc(g.intro)}</p>${g.items.map(field).join("")}</div>`).join("");
   const mode = `<div class="card" id="che-do"><h2>Chế độ chạy</h2><ul class="steps">
-<li><span><b>Dữ liệu Shopee</b><br><small>${isMock(env) ? "Đang dùng dữ liệu giả. Khi Shopee duyệt Affiliate Open API: đặt SHOPEE_APP_ID, SHOPEE_SECRET (loại Secret) và đổi MOCK thành 0." : "Đang lấy dữ liệu thật từ Shopee."}</small></span>${isMock(env) ? '<span class="pill warn">Giả</span>' : '<span class="pill ok">Thật</span>'}</li>
+<li><span><b>Link affiliate</b><br><small>${{ api: "Tự tạo link và kéo báo cáo qua Affiliate Open API.", manual: "Dán link tay: thêm sản phẩm ở trang Sản phẩm, tạo link ở Custom Link rồi dán vào bài, nhập file báo cáo ở trang Đơn & hoa hồng.", mock: "Đang dùng dữ liệu giả để chạy thử (đổi ở mục Viết bài)." }[linkMode(env, s)]}</small></span><span class="pill ${linkMode(env, s) === "mock" ? "warn" : "ok"}">${{ api: "API", manual: "Dán tay", mock: "Giả" }[linkMode(env, s)]}</span></li>
 <li><span><b>Đăng bài</b><br><small>${env.DRY_RUN !== "0" ? "Chế độ thử: lịch vẫn chạy nhưng không đăng thật. Khi đã kiểm tra kết nối ổn, đổi DRY_RUN thành 0." : "Đang đăng thật lên các nơi đã kết nối."}</small></span>${env.DRY_RUN !== "0" ? '<span class="pill warn">Thử</span>' : '<span class="pill ok">Thật</span>'}</li></ul>
 <small>Hai biến MOCK và DRY_RUN đổi ở Cloudflare: Worker → Settings → Variables and secrets. Deploy từ GitHub không ghi đè.</small></div>`;
   return `<form method="post" action="/settings">${groups}<div class="card row sp" style="position:sticky;bottom:10px;z-index:3"><small>Thay đổi có hiệu lực ngay ở lần chạy tự động tiếp theo.</small><button>Lưu cài đặt</button></div></form>

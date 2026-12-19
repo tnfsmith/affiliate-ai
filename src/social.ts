@@ -3,6 +3,7 @@
 // Các kênh khác (Zalo, TikTok, web...) dùng nút chia sẻ thủ công trên trang Bài.
 import { getSettings, logRun, nowSec } from "./settings.ts";
 import { listAccounts, pageToken } from "./oauth.ts";
+import { LINK_PH, linkReady } from "./manual.ts";
 import type { Env } from "./types.ts";
 
 export const FB_GRAPH = "https://graph.facebook.com/v27.0";
@@ -177,6 +178,8 @@ export async function retrySchedule(env: Env, id: number, now = nowSec()) {
 /** Xếp 1 bài lên nhiều nơi cùng lúc. when = "" thì tự chọn khung giờ trống. */
 export async function queuePost(env: Env, postId: number, platforms: string[], when: string, now = nowSec()) {
   const ok: string[] = [], bad: string[] = [], ids: number[] = [];
+  const post = await env.DB.prepare("SELECT short_link, body FROM posts WHERE id=?").bind(postId).first<{ short_link: string | null; body: string }>();
+  if (post && !linkReady(post)) return { ok: false, message: `Bài #${postId} chưa có link affiliate: tạo ở trang Custom Link rồi dán vào ô "Link affiliate"`, ids };
   for (const p of platforms) {
     const r = await schedulePost(env, postId, p, when, now);
     if (r.ok) {
@@ -348,6 +351,11 @@ export async function publishDue(env: Env, now = nowSec(), onlyId?: number): Pro
     const post = await env.DB.prepare("SELECT id, channel, body, short_link, status FROM posts WHERE id=?").bind(job.post_id).first<PostRow>();
     if (!post || post.status === "removed") {
       await env.DB.prepare("UPDATE schedules SET status='cancelled', last_error='Bài đã bị xoá' WHERE id=?").bind(job.id).run();
+      continue;
+    }
+    if (post.body.includes(LINK_PH)) {
+      await env.DB.prepare("UPDATE schedules SET status='failed', done_at=?, last_error=? WHERE id=?")
+        .bind(now, "Bài chưa có link affiliate, dán link rồi bấm Thử lại", job.id).run();
       continue;
     }
     if (dry) {

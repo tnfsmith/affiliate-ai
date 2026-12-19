@@ -1,7 +1,8 @@
 // Quét sản phẩm có hoa hồng tốt theo từ khoá, chấm điểm, lưu vào D1.
 import { mockOffers } from "./mock.ts";
 import { productOffers, shopProducts } from "./shopee.ts";
-import { getSettings, isMock, logRun, nowSec } from "./settings.ts";
+import { getSettings, logRun, nowSec } from "./settings.ts";
+import { linkMode } from "./manual.ts";
 import type { Env, ProductOffer } from "./types.ts";
 
 export function estCommission(o: ProductOffer) {
@@ -20,7 +21,10 @@ export async function runRadar(env: Env, opts: { keywords?: string[]; job?: stri
   const minSales = Number(s.min_sales ?? 100);
   const perRun = Math.min(Number(s.per_run ?? 20), 50);
   const xtraOnly = s.xtra_only === "1";
-  const mock = isMock(env);
+  const mode = linkMode(env, s);
+  // Dán tay: không có API để tìm sản phẩm, anh thêm sản phẩm ở trang Sản phẩm. Không ghi nhật ký để cron 2 giờ không làm rối.
+  if (mode === "manual") return "Đang dán link tay: thêm sản phẩm bằng ô \"Thêm sản phẩm\" ở trang Sản phẩm";
+  const mock = mode === "mock";
   let kept = 0, seen = 0;
   const errors: string[] = [];
   // Mỗi từ khoá chạy riêng: 1 từ khoá lỗi (API chậm, hết hạn mức) không làm hỏng các từ khoá còn lại.

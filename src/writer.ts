@@ -1,7 +1,8 @@
 // Tạo bài nháp cho từng kênh. Không tự đăng: bài nằm ở "Bài chờ duyệt" để anh duyệt.
 import { mockShortLink } from "./mock.ts";
 import { productById, shortLink } from "./shopee.ts";
-import { cleanSub, getSettings, isMock, logRun, nowSec, vnDate, yyyymmdd } from "./settings.ts";
+import { cleanSub, getSettings, logRun, nowSec, vnDate, yyyymmdd } from "./settings.ts";
+import { LINK_PH, linkMode } from "./manual.ts";
 import type { Env } from "./types.ts";
 
 const DISCLOSURE = "Quảng cáo · bài có link tiếp thị liên kết Shopee";
@@ -251,10 +252,10 @@ export async function createDraft(env: Env, itemId: string, channel: string, ctx
 
   let o = await env.DB.prepare("SELECT * FROM offers WHERE item_id=?").bind(itemId).first<OfferRow>();
   if (!o) return { ok: false, message: "Không thấy sản phẩm" };
-  const mock = isMock(env);
+  const mode = linkMode(env, s);
   const checkedAt = nowSec();
   try {
-    if (!mock) {
+    if (mode === "api") {
       const live = await productById(env, itemId);
       if (!live) return { ok: false, message: "Sản phẩm không còn trong chương trình tiếp thị" };
       o = { ...o, price_min: live.priceMin, discount_rate: live.priceDiscountRate, rating: live.ratingStar, sales: live.sales };
@@ -267,7 +268,8 @@ export async function createDraft(env: Env, itemId: string, channel: string, ctx
     const postId = Number(ins.meta.last_row_id);
     const subIds = [ch, cleanSub(s.niche ?? "aff"), `p${postId}`, yyyymmdd(checkedAt)];
     const origin = o.product_link ?? o.offer_link ?? `https://shopee.vn/product/0/${itemId}`;
-    const link = mock ? mockShortLink(itemId, subIds) : await shortLink(env, origin, subIds);
+    // Dán tay: để chỗ trống, anh tạo link ở trang Custom Link rồi dán vào bài (bài còn chỗ trống thì không xếp lịch được).
+    const link = mode === "api" ? await shortLink(env, origin, subIds) : mode === "mock" ? mockShortLink(itemId, subIds) : LINK_PH;
     let body = "";
     if (aiProvider(s) !== "off" && !ctx.noAi) {
       body = await aiBody(env, s, o, link, checkedAt, ch, ctx).catch(async (e) => {
@@ -278,8 +280,9 @@ export async function createDraft(env: Env, itemId: string, channel: string, ctx
     const ai = !!body;
     if (!body) body = templateBody(o, link, checkedAt, ch, ctx);
     await env.DB.prepare("UPDATE posts SET short_link=?, sub_ids=?, body=? WHERE id=?")
-      .bind(link, subIds.join("-"), body, postId).run();
-    return { ok: true, message: `Đã tạo bài nháp #${postId} cho kênh ${ch}${ai ? " (AI viết)" : ""}`, postId, ai };
+      .bind(link === LINK_PH ? null : link, subIds.join("-"), body, postId).run();
+    const tail = link === LINK_PH ? ". Tạo link affiliate ở trang Custom Link rồi dán vào bài" : "";
+    return { ok: true, message: `Đã tạo bài nháp #${postId} cho kênh ${ch}${ai ? " (AI viết)" : ""}${tail}`, postId, ai };
   } catch (e) {
     const msg = `Lỗi tạo bài: ${(e as Error).message}`;
     await logRun(env, "writer", false, msg);

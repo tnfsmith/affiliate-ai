@@ -1,7 +1,8 @@
 // Kéo báo cáo đơn và gom hoa hồng theo sub-ID (kênh, ngách, bài, ngày).
 import { mockConversions } from "./mock.ts";
 import { conversionReport } from "./shopee.ts";
-import { isMock, logRun, nowSec } from "./settings.ts";
+import { getSettings, logRun, nowSec } from "./settings.ts";
+import { linkMode } from "./manual.ts";
 import type { Env } from "./types.ts";
 
 export function splitUtm(utm: string): [string, string, string, string] {
@@ -12,9 +13,11 @@ export function splitUtm(utm: string): [string, string, string, string] {
 export async function runTrack(env: Env, days = 3): Promise<string> {
   const end = nowSec();
   const start = end - days * 86400;
+  const mode = linkMode(env, await getSettings(env));
+  if (mode === "manual") return "Đang dán link tay: tải file Export ở trang Conversion Report của Shopee rồi nhập ở trang này";
   try {
     let rows;
-    if (isMock(env)) {
+    if (mode === "mock") {
       const { results } = await env.DB.prepare("SELECT sub_ids FROM posts WHERE sub_ids IS NOT NULL ORDER BY id DESC LIMIT 5").all<{ sub_ids: string }>();
       rows = mockConversions((results ?? []).map((r) => r.sub_ids));
     } else {
@@ -33,7 +36,7 @@ export async function runTrack(env: Env, days = 3): Promise<string> {
         r.actualAmount, r.itemCommission, r.utmContent, s1, s2, s3, s4, nowSec());
     });
     for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
-    const msg = `${isMock(env) ? "[giả] " : ""}${rows.length} dòng đơn trong ${days} ngày`;
+    const msg = `${mode === "mock" ? "[giả] " : ""}${rows.length} dòng đơn trong ${days} ngày`;
     await logRun(env, "track", true, msg);
     return msg;
   } catch (e) {

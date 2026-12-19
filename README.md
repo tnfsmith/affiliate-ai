@@ -84,6 +84,13 @@ Cài đặt → Viết bài → "AI viết bài":
 - Nút **So sánh 9router và Dify** ở cuối trang Cài đặt gửi cùng 1 sản phẩm mẫu cho cả hai, đặt 2 bài cạnh nhau kèm số giây trả lời.
 - AI chỉ được dùng thông tin có thật (tên, giá, đã bán, đánh giá, dịp), không chèn link, không dùng từ cấm; ứng dụng còn tự lọc lại và tự gắn giá, link, dòng Quảng cáo. AI lỗi hoặc chậm thì bài dùng mẫu có sẵn. Khi lên plan, AI chỉ viết trong khoảng 45 giây đầu, phần còn lại bấm "AI viết lại cả plan".
 
+## Dán link tay (không có Affiliate Open API)
+Shopee không cấp Affiliate Open API cho tài khoản mới, nên mặc định ứng dụng chạy chế độ **dán link tay** (Cài đặt → Viết bài → "Link affiliate"). Khi có `SHOPEE_APP_ID`, `SHOPEE_SECRET` và `MOCK=0` thì tự chuyển sang gọi API.
+1. Trang Sản phẩm → ô **Thêm sản phẩm**: dán link sản phẩm Shopee, tên, giá, % hoa hồng (xem ở affiliate.shopee.vn). Nút "Ẩn dữ liệu giả" bỏ sản phẩm mẫu và bài nháp có link MOCK.
+2. Viết bài như cũ. Bài mới có chỗ trống `[LINK_AFFILIATE]` thay cho link.
+3. Trang Bài viết: mỗi bài hiện link sản phẩm và Sub_id1..5 dựng sẵn. Mở affiliate.shopee.vn → Custom Link, dán link sản phẩm và các Sub_id, bấm lấy link, rồi dán link `https://s.shopee.vn/...` vào ô "Link affiliate" của bài. Bài chưa có link thì không cho xếp lịch, và lịch đăng sẽ báo lỗi thay vì đăng bài thiếu link.
+4. Trang Đơn & hoa hồng → **Nhập file Conversion Report**: ở affiliate.shopee.vn → Báo cáo → Conversion Report bấm Export, tải file CSV, chọn file và bấm Nhập. Ứng dụng nhận tên cột tiếng Anh hoặc tiếng Việt, gộp đơn theo Sub_id để biết bài nào ra đơn. Nhập lại cùng file không bị đếm trùng. Nếu không nhận ra cột, trang báo tên các cột trong file để sửa. File Excel (.xlsx) thì lưu lại thành CSV trước.
+
 ## Kiểm tra Affiliate Open API (trang "Đơn & hoa hồng")
 Khi đã đặt `SHOPEE_APP_ID` và `SHOPEE_SECRET`, nút **Kiểm tra** gọi thật (kể cả lúc `MOCK=1`): tìm sản phẩm theo từ khoá, sản phẩm và hoa hồng cấp shop của shop Opalina (nếu đã nối AMS), tạo 1 link rút gọn thử với sub-ID `test-apicheck`, và báo cáo đơn 7 ngày. Mọi API đều được thì đổi `MOCK` thành `0`. Lỗi 10035 là tài khoản chưa được Shopee mở Open API, 10020 là sai AppId/Secret hoặc lệch giờ.
 Trang Sản phẩm có nút **Quét sản phẩm Opalina**: lấy sản phẩm của shop Opalina có hoa hồng affiliate (productOfferV2 lọc shopId), lưu với từ khoá "Opalina".

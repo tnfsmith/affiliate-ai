@@ -1,5 +1,6 @@
 import { runRadar, runShopScan } from "./radar.ts";
 import { runAffCheck } from "./shopee.ts";
+import { addManualOffer, importConversions, setPostLink } from "./manual.ts";
 import { runTrack } from "./track.ts";
 import { AI_LABEL, aiProvider, createDraft, aiWrite, buildPrompt, rewritePost } from "./writer.ts";
 import { aiPlan, autoCampaign, buildPlan, cancelPlan, queuePlan } from "./campaigns.ts";
@@ -19,9 +20,11 @@ import type { Env } from "./types.ts";
 
 const COOKIE = "opl_aff";
 const PAGES = new Set(["/", "/campaigns", "/offers", "/posts", "/schedule", "/social", "/report", "/settings", "/logs", "/oauth/fb/start", "/oauth/yt/start", "/oauth/fb/callback", "/oauth/yt/callback", "/ams", "/oauth/shopee/start", "/oauth/shopee/callback"]);
-const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/run/auto", "/auto/draft", "/posts/new", "/offers/hide", "/settings", "/schedule/run", "/social/check", "/campaigns/plan", "/ai/test", "/ams/check", "/ams/code", "/ams/forget", "/aff/check", "/run/opalina"]);
+const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/run/auto", "/auto/draft", "/posts/new", "/offers/hide", "/settings", "/schedule/run", "/social/check", "/campaigns/plan", "/ai/test", "/ams/check", "/ams/code", "/ams/forget", "/aff/check", "/run/opalina", "/offers/add", "/offers/clear-mock", "/report/import"]);
 const PLAN = /^\/plans\/(\d{1,9})\/(queue|ai|cancel)$/;
 const QUEUE = /^\/posts\/(\d{1,9})\/queue$/;
+const LINK = /^\/posts\/(\d{1,9})\/link$/;
+const IMPORT_MAX = 5 * 1024 * 1024;
 const SCHED = /^\/schedule\/(\d{1,9})\/(cancel|retry)$/;
 const ACC = /^\/social\/acc\/(\d{1,9})\/(toggle|remove)$/;
 const CALLBACK = /^\/oauth\/(fb|yt)\/callback$/;
@@ -129,14 +132,14 @@ async function handle(req: Request, env: Env): Promise<Response> {
     return new Response(FAVICON, { headers: { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" } });
 
   // Đường dẫn lạ bị trả 404 ngay, không đọc D1, không tính toán gì thêm.
-  const known = method === "POST" ? ACTIONS.has(path) || QUEUE.test(path) || PLAN.test(path) || SCHED.test(path) || ACC.test(path) : PAGES.has(path);
+  const known = method === "POST" ? ACTIONS.has(path) || QUEUE.test(path) || LINK.test(path) || PLAN.test(path) || SCHED.test(path) || ACC.test(path) : PAGES.has(path);
   if (!known) return text("Không tìm thấy", 404);
 
   let form = new FormData();
   if (method === "POST") {
     if (!allow(`p:${ip}`, ...LIMITS.post, now)) return tooMany(60);
     const len = Number(req.headers.get("content-length") ?? "0");
-    if (len > LIMITS.maxBody) return text("Dữ liệu gửi lên quá lớn", 413);
+    if (len > (path === "/report/import" ? IMPORT_MAX : LIMITS.maxBody)) return text("Dữ liệu gửi lên quá lớn", 413);
     if (!sameOrigin(req, url.origin)) return text("Forbidden", 403);
     const ct = req.headers.get("content-type") ?? "";
     if (ct.includes("application/x-www-form-urlencoded") || ct.includes("multipart/form-data")) form = await req.formData();
@@ -282,6 +285,27 @@ async function handle(req: Request, env: Env): Promise<Response> {
     }
     return redirect("/settings#thu-ai", `${lines.join(". ")}. Bài mẫu xem ngay bên dưới.`);
   }
+  if (path === "/offers/add") {
+    const msg = await addManualOffer(env, { url: f("url"), name: f("name"), price: f("price"), rate: f("rate"), keyword: f("keyword") }, now);
+    return redirect("/offers?sort=new", msg);
+  }
+  if (path === "/offers/clear-mock") {
+    const o = await env.DB.prepare("UPDATE offers SET status='hidden' WHERE status='new' AND product_name LIKE '[Dữ liệu giả]%'").run();
+    const p = await env.DB.prepare("UPDATE posts SET status='removed' WHERE status IN ('draft','approved') AND short_link LIKE 'https://s.shopee.vn/MOCK-%'").run();
+    await env.DB.prepare("UPDATE schedules SET status='cancelled', last_error='Bài dữ liệu giả' WHERE status='pending' AND post_id IN (SELECT id FROM posts WHERE status='removed' AND short_link LIKE 'https://s.shopee.vn/MOCK-%')").run();
+    return redirect("/offers", `Đã ẩn ${o.meta.changes} sản phẩm giả và bỏ ${p.meta.changes} bài nháp có link giả`);
+  }
+  if (path === "/report/import") {
+    const file = form.get("file") as unknown as File | string | null;
+    if (!file || typeof file === "string") return redirect("/report", "Chưa chọn file");
+    if (file.size > IMPORT_MAX) return redirect("/report", "File lớn hơn 5 MB, chọn khoảng ngày ngắn hơn rồi Export lại");
+    if (/\.xlsx?$/i.test(file.name)) return redirect("/report", "File Excel chưa đọc được: mở file, lưu thành CSV rồi nhập lại");
+    const msg = await importConversions(env, await file.text(), now);
+    await logRun(env, "track", msg.startsWith("Đã nhập"), `Nhập file ${file.name.slice(0, 80)}: ${msg}`);
+    return redirect("/report", msg);
+  }
+  const lm = path.match(LINK);
+  if (lm) return redirect(`/posts#p${lm[1]}`, await setPostLink(env, Number(lm[1]), f("aff_link")));
   if (path === "/aff/check") {
     if (!(await cooledDown(env, "aff", now))) return redirect("/report", "Vừa kiểm tra xong, chờ 1 phút rồi bấm lại.");
     if (!env.SHOPEE_APP_ID || !env.SHOPEE_SECRET) return redirect("/report", "Chưa đặt SHOPEE_APP_ID / SHOPEE_SECRET trên Cloudflare.");
