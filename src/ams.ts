@@ -295,6 +295,14 @@ export function monthRange(yyyymm: unknown, cap: number): [number, number] | nul
   return [start, Math.min(end, cap)];
 }
 
+/** Tháng trước của YYYYMM. */
+export function prevMonth(yyyymm: unknown): string | null {
+  const m = String(yyyymm ?? "").match(/^(\d{4})(\d{2})$/);
+  if (!m) return null;
+  const y = +m[1], mo = +m[2];
+  return mo === 1 ? `${y - 1}12` : `${y}${String(mo - 1).padStart(2, "0")}`;
+}
+
 const pick = (o: any, prefix: string) => (o ? Object.entries(o).find(([k]) => k.startsWith(prefix))?.[1] as any : undefined);
 
 // ---------- Kiểm tra từng API đọc ----------
@@ -363,13 +371,23 @@ export async function runAmsCheck(env: Env, shopId: number, fetcher = fetch, now
 
   const vals = await call("get_validation_list");
   const v = vals?.validation_list?.[0];
-  // Khoảng ngày đặt đơn nằm trong tháng của kỳ đối soát (Shopee báo "place_order_time_start too early" nếu rộng hơn).
-  const range = v?.validation_id ? monthRange(v.validation_month, dataEnd) : null;
-  if (v?.validation_id && range) {
-    await call("get_validation_report", {
-      ...page, validation_id: v.validation_id, validation_month: v.validation_month, campaign_source: v.campaign_source,
-      place_order_time_start: range[0], place_order_time_end: range[1],
-    });
+  // Khoảng ngày đặt đơn của một kỳ đối soát: Shopee báo "start too early" khi rộng 90 ngày và "end too late" với chính tháng
+  // đối soát, nên thử lần lượt tháng đặt đơn ghi trong kỳ, tháng trước tháng đối soát, rồi tháng đối soát. Dừng ở lần đầu được
+  // hoặc lỗi không phải về mốc thời gian.
+  if (v?.validation_id) {
+    const months = [...new Set([v.offline_bills?.[0]?.order_place_month, prevMonth(v.validation_month), v.validation_month].filter(Boolean).map(String))];
+    for (const mo of months) {
+      const range = monthRange(mo, dataEnd);
+      if (!range || range[0] > range[1]) continue;
+      const before = out.length;
+      const r = await call("get_validation_report", {
+        ...page, validation_id: v.validation_id, validation_month: v.validation_month, campaign_source: v.campaign_source,
+        place_order_time_start: range[0], place_order_time_end: range[1],
+      });
+      const last = out[out.length - 1];
+      if (r || !/too (late|early)/.test(last.message)) break;
+      if (mo !== months[months.length - 1]) out.splice(before, 1);
+    }
   } else skip("get_validation_report", "chưa có kỳ đối soát nào");
 
   const added = await call("get_open_campaign_added_product", { page_size: 10 });

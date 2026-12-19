@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
   READ_APIS, WRITE_APIS, amsGet, amsPath, authStartUrl, buildQuery, decode, exchangeCode, explain, isReadPath, last30,
-  monthRange, parseCallback, reportEndTs, runAmsCheck, sign, takeAmsState,
+  monthRange, parseCallback, prevMonth, reportEndTs, runAmsCheck, sign, takeAmsState,
 } from "../src/ams.ts";
 import { seal } from "../src/oauth.ts";
 
@@ -195,4 +195,32 @@ test("mốc thời gian theo ngày dữ liệu và theo tháng đối soát (gi�
   const cap = reportEndTs("2026-12-17");
   assert.equal(monthRange("202612", cap)![1], cap);
   assert.equal(monthRange("2026-12", cap), null);
+});
+
+test("tháng trước", () => {
+  assert.equal(prevMonth("202612"), "202611");
+  assert.equal(prevMonth(202601), "202512");
+  assert.equal(prevMonth("x"), null);
+});
+
+test("báo cáo đối soát: thử tháng trước khi Shopee báo mốc quá muộn, chỉ giữ một dòng kết quả", async () => {
+  const e = env();
+  await withToken(e, 9, 2e9);
+  const f = fakeFetch((path, q) => {
+    const api = path.split("/").pop();
+    if (api === "get_performance_data_update_time") return { error: "", response: { last_report_date: "2026-12-17" } };
+    if (api === "get_validation_list") return { error: "", response: { validation_list: [{ validation_id: "v1", validation_month: 202612, campaign_source: "Seller" }] } };
+    if (api === "get_validation_report") {
+      return Number(q.get("place_order_time_end")) > Date.UTC(2026, 11, 1) / 1000
+        ? { error: "error_param", message: "invalid param, detail:place_order_time_end too late" }
+        : { error: "", response: { list: [{ order_sn: "A" }], total_count: 1 } };
+    }
+    return { error: "", response: {} };
+  });
+  const res = await runAmsCheck(e, 9, f.fn, Date.UTC(2026, 11, 19) / 1000);
+  const rows = res.filter((r) => r.api === "get_validation_report");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].ok, true);
+  assert.equal(f.calls.filter((c) => c.path.endsWith("/get_validation_report")).length, 1);
+  assert.equal(res.length, READ_APIS.length);
 });
