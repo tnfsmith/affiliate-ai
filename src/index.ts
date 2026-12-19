@@ -1,4 +1,5 @@
-import { runRadar } from "./radar.ts";
+import { runRadar, runShopScan } from "./radar.ts";
+import { runAffCheck } from "./shopee.ts";
 import { runTrack } from "./track.ts";
 import { AI_LABEL, aiProvider, createDraft, aiWrite, buildPrompt, rewritePost } from "./writer.ts";
 import { aiPlan, autoCampaign, buildPlan, cancelPlan, queuePlan } from "./campaigns.ts";
@@ -9,7 +10,7 @@ import { type OAuthPlatform, finishFacebook, finishYouTube, oauthKeys, oauthRead
 import { withRealKeys } from "./keys.ts";
 import { amsReady, authStartUrl, connectedShop, exchangeCode, forgetShop, parseCallback, runAmsCheck, takeAmsState } from "./ams.ts";
 import { FAVICON } from "./icons.ts";
-import { getSettings, logRun, nowSec, setSetting } from "./settings.ts";
+import { getSettings, isMock, logRun, nowSec, setSetting } from "./settings.ts";
 import { parseSettings } from "./form.ts";
 import {
   LIMITS, allow, checkSession, clearFail, harden, lockedFor, makeSession, recordFail, safeEqual, sameOrigin, tooMany,
@@ -18,7 +19,7 @@ import type { Env } from "./types.ts";
 
 const COOKIE = "opl_aff";
 const PAGES = new Set(["/", "/campaigns", "/offers", "/posts", "/schedule", "/social", "/report", "/settings", "/logs", "/oauth/fb/start", "/oauth/yt/start", "/oauth/fb/callback", "/oauth/yt/callback", "/ams", "/oauth/shopee/start", "/oauth/shopee/callback"]);
-const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/run/auto", "/auto/draft", "/posts/new", "/offers/hide", "/settings", "/schedule/run", "/social/check", "/campaigns/plan", "/ai/test", "/ams/check", "/ams/code", "/ams/forget"]);
+const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/run/auto", "/auto/draft", "/posts/new", "/offers/hide", "/settings", "/schedule/run", "/social/check", "/campaigns/plan", "/ai/test", "/ams/check", "/ams/code", "/ams/forget", "/aff/check", "/run/opalina"]);
 const PLAN = /^\/plans\/(\d{1,9})\/(queue|ai|cancel)$/;
 const QUEUE = /^\/posts\/(\d{1,9})\/queue$/;
 const SCHED = /^\/schedule\/(\d{1,9})\/(cancel|retry)$/;
@@ -201,7 +202,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
       case "/": return page(env, path, await dashboard(env), { ...o, warn: weak });
       case "/campaigns": return page(env, path, await campaignsPage(env), o);
       case "/offers": return page(env, path, await offersPage(env, qp("q"), qp("sort", 10)), {
-        ...o, actions: actBtn("/auto/draft", "Tạo bài cho 5 sản phẩm tốt nhất") + actBtn("/run/radar", "Quét ngay", "g"),
+        ...o, actions: actBtn("/auto/draft", "Tạo bài cho 5 sản phẩm tốt nhất") + actBtn("/run/radar", "Quét ngay", "g") + actBtn("/run/opalina", "Quét sản phẩm Opalina", "g"),
       });
       case "/posts": return page(env, path, await postsPage(env, qp("s", 10)), { ...o, actions: `<a class="btn g" href="/offers">Chọn sản phẩm</a>` });
       case "/schedule": return page(env, path, await schedulePage(env), { ...o, actions: actBtn("/schedule/run", "Chạy lịch ngay") });
@@ -280,6 +281,23 @@ async function handle(req: Request, env: Env): Promise<Response> {
       }
     }
     return redirect("/settings#thu-ai", `${lines.join(". ")}. Bài mẫu xem ngay bên dưới.`);
+  }
+  if (path === "/aff/check") {
+    if (!(await cooledDown(env, "aff", now))) return redirect("/report", "Vừa kiểm tra xong, chờ 1 phút rồi bấm lại.");
+    if (!env.SHOPEE_APP_ID || !env.SHOPEE_SECRET) return redirect("/report", "Chưa đặt SHOPEE_APP_ID / SHOPEE_SECRET trên Cloudflare.");
+    const shop = amsReady(env) ? await connectedShop(env) : null;
+    const results = await runAffCheck(env, shop ? String(shop.shop_id) : undefined, now);
+    await setSetting(env, "aff_last_check", JSON.stringify({ at: now, results }).slice(0, 50_000));
+    const bad = results.filter((r) => !r.ok);
+    await logRun(env, "aff", bad.length === 0, `Kiểm tra Affiliate Open API: ${results.length - bad.length} được, ${bad.length} lỗi${bad.length ? `. ${bad.map((r) => `${r.api}: ${r.code ?? ""} ${r.message}`).join("; ")}` : ""}`.slice(0, 900));
+    return redirect("/report", `Affiliate Open API: ${results.length - bad.length} được, ${bad.length} lỗi.`);
+  }
+  if (path === "/run/opalina") {
+    if (!(await cooledDown(env, "radar", now))) return redirect("/offers", "Vừa quét xong, chờ 1 phút rồi bấm lại.");
+    if (isMock(env)) return redirect("/offers", "Đang ở chế độ giả (MOCK=1 hoặc chưa có khoá affiliate), chưa quét shop thật được.");
+    const shop = amsReady(env) ? await connectedShop(env) : null;
+    if (!shop) return redirect("/offers", "Chưa có shop Opalina nối qua trang Shopee AMS.");
+    return redirect("/offers?q=Opalina", await runShopScan(env, String(shop.shop_id)));
   }
   if (path === "/ams/check") {
     if (!(await cooledDown(env, "ams", now))) return redirect("/ams", "Vừa kiểm tra xong, chờ 1 phút rồi bấm lại.");

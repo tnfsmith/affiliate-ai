@@ -84,6 +84,11 @@ Cài đặt → Viết bài → "AI viết bài":
 - Nút **So sánh 9router và Dify** ở cuối trang Cài đặt gửi cùng 1 sản phẩm mẫu cho cả hai, đặt 2 bài cạnh nhau kèm số giây trả lời.
 - AI chỉ được dùng thông tin có thật (tên, giá, đã bán, đánh giá, dịp), không chèn link, không dùng từ cấm; ứng dụng còn tự lọc lại và tự gắn giá, link, dòng Quảng cáo. AI lỗi hoặc chậm thì bài dùng mẫu có sẵn. Khi lên plan, AI chỉ viết trong khoảng 45 giây đầu, phần còn lại bấm "AI viết lại cả plan".
 
+## Kiểm tra Affiliate Open API (trang "Đơn & hoa hồng")
+Khi đã đặt `SHOPEE_APP_ID` và `SHOPEE_SECRET`, nút **Kiểm tra** gọi thật (kể cả lúc `MOCK=1`): tìm sản phẩm theo từ khoá, sản phẩm và hoa hồng cấp shop của shop Opalina (nếu đã nối AMS), tạo 1 link rút gọn thử với sub-ID `test-apicheck`, và báo cáo đơn 7 ngày. Mọi API đều được thì đổi `MOCK` thành `0`. Lỗi 10035 là tài khoản chưa được Shopee mở Open API, 10020 là sai AppId/Secret hoặc lệch giờ.
+Trang Sản phẩm có nút **Quét sản phẩm Opalina**: lấy sản phẩm của shop Opalina có hoa hồng affiliate (productOfferV2 lọc shopId), lưu với từ khoá "Opalina".
+Có thêm `shopOffers` (shopOfferV2) và `validatedReport` trong `src/shopee.ts`, theo Open API Explorer V2 của Shopee Việt Nam.
+
 ## Shopee AMS của shop (trang "Shopee AMS")
 Đọc chiến dịch tiếp thị liên kết **phía shop Opalina** qua nhóm API AMS của Shopee Open Platform v2 (`src/ams.ts`). Khác với phần Affiliate Open API ở trên (tài khoản tiếp thị liên kết, tạo link): AMS không tạo link affiliate, mà cho shop xem và quản lý Open Campaign, Targeted Campaign, % hoa hồng, hiệu quả và đối soát.
 - Cần app loại **Affiliate Marketing Solution Management** trên open.shopee.com (app "opalina affiliate"). App "opalina" loại Seller In House System không gọi được AMS.

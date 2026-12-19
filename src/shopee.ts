@@ -137,3 +137,95 @@ export async function conversionReport(env: Env, start: number, end: number): Pr
   }
   return rows;
 }
+
+// ---------- Phần thêm (19/12/2026), đối chiếu Open API Explorer V2: open-api.affiliate.shopee.vn/explorer/v2 ----------
+
+export interface ShopOffer { shopId: string; shopName: string; commissionRate: number; offerLink: string; periodEndTime?: number; ratingStar: number }
+
+/** Hoa hồng cấp shop (shopOfferV2). commissionRate dạng "0.0123" = 1,23%. */
+export async function shopOffers(env: Env, opts: { shopId?: string; keyword?: string; sortType?: number; limit?: number } = {}): Promise<ShopOffer[]> {
+  const args = [
+    opts.shopId ? `shopId:${Number(opts.shopId)}` : "",
+    opts.keyword ? `keyword:${gqlString(opts.keyword)}` : "",
+    `sortType:${opts.sortType ?? 2}`,
+    `limit:${opts.limit ?? 10}`,
+  ].filter(Boolean).join(",");
+  const data = await gql<any>(env, `query{shopOfferV2(${args}){nodes{shopId shopName commissionRate offerLink periodEndTime ratingStar} pageInfo{page limit hasNextPage}}}`);
+  return (data.shopOfferV2?.nodes ?? []).map((n: any) => ({
+    shopId: String(n.shopId), shopName: n.shopName ?? "", commissionRate: num(n.commissionRate), offerLink: n.offerLink ?? "",
+    periodEndTime: n.periodEndTime ?? undefined, ratingStar: num(n.ratingStar),
+  }));
+}
+
+/** Sản phẩm của một shop có hoa hồng affiliate, hoa hồng cao trước (productOfferV2 lọc theo shopId). */
+export function shopProducts(env: Env, shopId: string, limit = 20, page = 1) {
+  return productOffersBy(env, [`shopId:${Number(shopId)}`, "sortType:5", `page:${page}`, `limit:${limit}`]);
+}
+
+async function productOffersBy(env: Env, args: string[]): Promise<ProductOffer[]> {
+  const q = `query{productOfferV2(${args.join(",")}){nodes{itemId productName shopId shopName imageUrl productLink offerLink priceMin priceMax priceDiscountRate ratingStar sales commissionRate sellerCommissionRate shopeeCommissionRate periodEndTime} pageInfo{page limit hasNextPage}}}`;
+  const data = await gql<any>(env, q);
+  return (data.productOfferV2?.nodes ?? []).map((n: any) => ({
+    itemId: String(n.itemId), productName: n.productName ?? "", shopId: n.shopId != null ? String(n.shopId) : undefined,
+    shopName: n.shopName ?? undefined, imageUrl: n.imageUrl ?? undefined, productLink: n.productLink ?? undefined,
+    offerLink: n.offerLink ?? undefined, priceMin: num(n.priceMin), priceMax: num(n.priceMax), priceDiscountRate: num(n.priceDiscountRate),
+    ratingStar: num(n.ratingStar), sales: num(n.sales), commissionRate: num(n.commissionRate),
+    sellerCommissionRate: num(n.sellerCommissionRate), shopeeCommissionRate: num(n.shopeeCommissionRate), periodEndTime: n.periodEndTime ?? undefined,
+  }));
+}
+
+export interface ValidatedRow { conversionId: string; purchaseTime: number; totalCommission: number; netCommission: number; utmContent: string }
+
+/** Báo cáo đã đối soát (validatedReport) theo validationId lấy ở trang Thanh toán của tài khoản affiliate. */
+export async function validatedReport(env: Env, validationId: string, limit = 500): Promise<ValidatedRow[]> {
+  const rows: ValidatedRow[] = [];
+  let scrollId = "";
+  for (let i = 0; i < 40; i++) {
+    const args = [`validationId:${Number(validationId)}`, `limit:${limit}`, scrollId ? `scrollId:${gqlString(scrollId)}` : ""].filter(Boolean).join(",");
+    const data = await gql<any>(env, `query{validatedReport(${args}){nodes{conversionId purchaseTime totalCommission netCommission utmContent} pageInfo{hasNextPage scrollId}}}`);
+    const rep = data.validatedReport;
+    for (const n of rep?.nodes ?? []) rows.push({
+      conversionId: String(n.conversionId), purchaseTime: num(n.purchaseTime), totalCommission: num(n.totalCommission),
+      netCommission: num(n.netCommission), utmContent: n.utmContent ?? "",
+    });
+    if (!rep?.pageInfo?.hasNextPage || !rep.pageInfo.scrollId) break;
+    scrollId = rep.pageInfo.scrollId;
+  }
+  return rows;
+}
+
+export interface AffCheck { api: string; ok: boolean; code?: number; message: string; ms: number }
+
+/**
+ * Gọi thử từng API Affiliate bằng khoá SHOPEE_APP_ID/SHOPEE_SECRET, kể cả khi MOCK=1, để anh biết khoá dùng được chưa
+ * trước khi tắt chế độ giả. Chỉ đọc, riêng generateShortLink tạo 1 link theo dõi trong tài khoản (không tốn tiền, không đăng).
+ */
+export async function runAffCheck(env: Env, opalinaShopId?: string, now = Math.floor(Date.now() / 1000)): Promise<AffCheck[]> {
+  const out: AffCheck[] = [];
+  const step = async <T>(api: string, fn: () => Promise<T>, say: (r: T) => string): Promise<T | null> => {
+    const t0 = Date.now();
+    try {
+      const r = await fn();
+      out.push({ api, ok: true, message: say(r), ms: Date.now() - t0 });
+      return r;
+    } catch (e) {
+      const err = e as ShopeeError;
+      out.push({ api, ok: false, code: err.code, message: err.message, ms: Date.now() - t0 });
+      return null;
+    }
+  };
+  const pct = (r: number) => `${(r * 100).toFixed(1)}%`;
+  const top = await step("productOfferV2 (từ khoá)", () => productOffers(env, { keyword: "trang sức bạc", sortType: 5, limit: 5 }),
+    (r) => `${r.length} sản phẩm${r[0] ? `, cao nhất ${pct(r[0].commissionRate)}: ${r[0].productName.slice(0, 50)}` : ""}`);
+  if (opalinaShopId) {
+    await step("productOfferV2 (shop Opalina)", () => shopProducts(env, opalinaShopId, 20),
+      (r) => `${r.length} sản phẩm Opalina có hoa hồng${r.length ? `, ${pct(Math.min(...r.map((x) => x.commissionRate)))} đến ${pct(Math.max(...r.map((x) => x.commissionRate)))}` : ""}`);
+    await step("shopOfferV2 (shop Opalina)", () => shopOffers(env, { shopId: opalinaShopId, limit: 1 }),
+      (r) => (r[0] ? `hoa hồng cấp shop ${pct(r[0].commissionRate)}` : "shop không có ưu đãi cấp shop"));
+  }
+  const link = top?.[0]?.productLink;
+  if (link) await step("generateShortLink", () => shortLink(env, link, ["test", "apicheck"]), (r) => `tạo được link ${r.replace(/^https?:\/\//, "").slice(0, 40)}`);
+  else out.push({ api: "generateShortLink", ok: true, message: "bỏ qua: chưa có sản phẩm nào để tạo link", ms: 0 });
+  await step("conversionReport", () => conversionReport(env, now - 7 * 86400, now), (r) => `${r.length} dòng đơn trong 7 ngày`);
+  return out;
+}

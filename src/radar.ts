@@ -1,6 +1,6 @@
 // Quét sản phẩm có hoa hồng tốt theo từ khoá, chấm điểm, lưu vào D1.
 import { mockOffers } from "./mock.ts";
-import { productOffers } from "./shopee.ts";
+import { productOffers, shopProducts } from "./shopee.ts";
 import { getSettings, isMock, logRun, nowSec } from "./settings.ts";
 import type { Env, ProductOffer } from "./types.ts";
 
@@ -52,7 +52,7 @@ export async function runRadar(env: Env, opts: { keywords?: string[]; job?: stri
   return keywords.length ? msg : "Chưa có từ khoá nào, vào Cài đặt để thêm";
 }
 
-function upsert(env: Env, o: ProductOffer, kw: string) {
+export function upsert(env: Env, o: ProductOffer, kw: string) {
   return env.DB.prepare(
     `INSERT INTO offers(item_id, shop_id, shop_name, product_name, image_url, product_link, offer_link, price_min, price_max,
        discount_rate, rating, sales, commission_rate, seller_rate, shopee_rate, est_commission, score, keyword, period_end,
@@ -69,4 +69,25 @@ function upsert(env: Env, o: ProductOffer, kw: string) {
     o.sellerCommissionRate, o.shopeeCommissionRate, estCommission(o), score(o), kw, o.periodEndTime ?? null,
     nowSec(), nowSec(),
   );
+}
+
+/** Quét sản phẩm của một shop (mặc định shop Opalina đã cấp quyền AMS) có hoa hồng affiliate, lưu vào Sản phẩm với từ khoá "Opalina". */
+export async function runShopScan(env: Env, shopId: string): Promise<string> {
+  try {
+    const all: ProductOffer[] = [];
+    for (let page = 1; page <= 3; page++) {
+      const batch = await shopProducts(env, shopId, 50, page);
+      all.push(...batch);
+      if (batch.length < 50) break;
+    }
+    const stmts = all.map((o) => upsert(env, o, "Opalina"));
+    for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+    const msg = `Shop ${shopId}: ${all.length} sản phẩm có hoa hồng affiliate`;
+    await logRun(env, "radar", true, msg);
+    return msg;
+  } catch (e) {
+    const msg = `Lỗi quét shop ${shopId}: ${(e as Error).message.slice(0, 200)}`;
+    await logRun(env, "radar", false, msg);
+    return msg;
+  }
 }

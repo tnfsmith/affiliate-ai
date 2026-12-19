@@ -42,7 +42,7 @@ export const navMeta = (path: string) => NAV_FLAT.find((i) => i.href === path) ?
 
 export const JOB_NAMES: Record<string, string> = {
   radar: "Quét sản phẩm", auto: "Tự tạo bài", publish: "Đăng theo lịch", track: "Kéo báo cáo đơn",
-  check: "Kiểm tra kết nối", writer: "Viết bài", "oauth-fb": "Đăng nhập Facebook", "oauth-yt": "Đăng nhập YouTube", ams: "Shopee AMS", "oauth-shopee": "Cấp quyền shop AMS", plan: "Lên plan chiến dịch", ai: "AI viết bài",
+  check: "Kiểm tra kết nối", writer: "Viết bài", "oauth-fb": "Đăng nhập Facebook", "oauth-yt": "Đăng nhập YouTube", ams: "Shopee AMS", aff: "Kiểm tra Affiliate API", "oauth-shopee": "Cấp quyền shop AMS", plan: "Lên plan chiến dịch", ai: "AI viết bài",
 };
 
 // Bảng màu: sáng mặc định, tối theo máy hoặc theo nút bấm (lưu trong trình duyệt).
@@ -438,6 +438,19 @@ export async function schedulePage(env: Env) {
 
 // ================= Đơn & hoa hồng =================
 
+/** Kết quả lần gọi thử Affiliate Open API gần nhất (khoá SHOPEE_APP_ID / SHOPEE_SECRET của tài khoản affiliate của anh). */
+async function affCard(env: Env) {
+  const s = await getSettings(env);
+  let snap: { at: number; results: { api: string; ok: boolean; code?: number; message: string; ms: number }[] } | null = null;
+  try { snap = s.aff_last_check ? JSON.parse(s.aff_last_check) : null; } catch { snap = null; }
+  const keys = !!(env.SHOPEE_APP_ID && env.SHOPEE_SECRET);
+  const head = keys ? '<span class="pill ok">Đã có khoá</span>' : '<span class="pill warn">Chưa có SHOPEE_APP_ID / SHOPEE_SECRET</span>';
+  const hint = `<p class="mut" style="margin-top:-4px">Link affiliate, tìm sản phẩm và báo cáo hoa hồng của tài khoản affiliate của anh. Khoá lấy ở affiliate.shopee.vn → Open API sau khi Shopee duyệt. Có khoá thì bấm Kiểm tra; chạy được hết rồi đổi biến <code>MOCK</code> thành <code>0</code>.</p>`;
+  const rows = snap?.results?.length ? `<p class="mut">Lần gần nhất: ${esc(vnDate(snap.at))}.</p><div class="tw"><table>${snap.results.map((r) =>
+    `<tr><td><code>${esc(r.api)}</code></td><td>${r.ok ? '<span class="pill ok">Được</span>' : `<span class="pill bad">${esc(r.code ?? "Lỗi")}</span>`}</td><td><small>${esc(r.message)}</small></td></tr>`).join("")}</table></div>` : "";
+  return `<div class="card"><h2>Affiliate Open API ${head} ${keys ? `<form method="post" action="/aff/check" class="inline"><button class="sm g">Kiểm tra</button></form>` : ""}</h2>${hint}${rows}</div>`;
+}
+
 export async function reportPage(env: Env, days = 30) {
   const since = Math.floor(Date.now() / 1000) - days * 86400;
   const tot = await q1(env, "SELECT COUNT(DISTINCT order_id) o, COALESCE(SUM(actual_amount),0) gmv, COALESCE(SUM(item_commission),0) c FROM conversions WHERE purchase_time>?", since);
@@ -448,7 +461,7 @@ export async function reportPage(env: Env, days = 30) {
     `<tr><td>${esc(r.k || "(trống)")}</td><td class="n">${r.o}</td><td class="n">${vnd(r.gmv ?? 0)}</td><td class="n">${vnd(r.c ?? 0)}</td></tr>`).join("")}</table></div>` : empty("Chưa có đơn.")}</div>`;
   const { results: recent } = await env.DB.prepare("SELECT * FROM conversions WHERE purchase_time>? ORDER BY purchase_time DESC LIMIT 50").bind(since).all<any>();
   const tabs = `<nav class="tabs">${[7, 30, 90].map((d) => `<a href="/report?d=${d}"${d === days ? ' class="on"' : ""}>${d} ngày</a>`).join("")}</nav>`;
-  return `${tabs}<div class="kpi"><div><small>Đơn</small><b>${tot.o}</b></div><div><small>Doanh số</small><b>${vnd(tot.gmv)}</b></div><div><small>Hoa hồng ước tính</small><b>${vnd(tot.c)}</b></div></div>
+  return `${await affCard(env)}${tabs}<div class="kpi"><div><small>Đơn</small><b>${tot.o}</b></div><div><small>Doanh số</small><b>${vnd(tot.gmv)}</b></div><div><small>Hoa hồng ước tính</small><b>${vnd(tot.c)}</b></div></div>
 <p class="mut" style="margin-top:-4px">Hoa hồng là số Shopee báo, chưa trừ thuế và đơn huỷ. Báo cáo tự cập nhật lúc 23:30 mỗi ngày.</p>
 <div class="grid2">${tbl("Theo kênh (sub1)", await by("sub1"))}${tbl("Theo ngách (sub2)", await by("sub2"))}</div><div style="height:14px"></div>
 ${tbl("Theo bài (sub3)", await by("sub3"))}
