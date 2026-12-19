@@ -279,6 +279,24 @@ export function last30(lastReportDate: string | undefined, now = nowSec()): { st
   return { start: ymd(start), end: ymd(endDay) };
 }
 
+/** Cuối ngày dữ liệu mới nhất (23:59:59 giờ VN) dạng timestamp. Shopee báo "too late" nếu mốc kết thúc sau ngày này. */
+export function reportEndTs(lastReportDate: string | undefined, now = nowSec()): number {
+  const m = String(lastReportDate ?? "").match(/^(\d{4})-?(\d{2})-?(\d{2})$/);
+  if (!m) return now - 2 * 86400;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], 23, 59, 59) / 1000 - 7 * 3600;
+}
+
+/** Tháng YYYYMM thành [đầu tháng, cuối tháng] giờ VN, cuối tháng không vượt quá `cap`. */
+export function monthRange(yyyymm: unknown, cap: number): [number, number] | null {
+  const m = String(yyyymm ?? "").match(/^(\d{4})(\d{2})$/);
+  if (!m) return null;
+  const start = Date.UTC(+m[1], +m[2] - 1, 1) / 1000 - 7 * 3600;
+  const end = Date.UTC(+m[1], +m[2], 1) / 1000 - 7 * 3600 - 1;
+  return [start, Math.min(end, cap)];
+}
+
+const pick = (o: any, prefix: string) => (o ? Object.entries(o).find(([k]) => k.startsWith(prefix))?.[1] as any : undefined);
+
 // ---------- Kiểm tra từng API đọc ----------
 
 export interface CheckResult { api: string; ok: boolean; skipped?: boolean; code?: string; message: string; ms: number; data?: any }
@@ -289,7 +307,10 @@ const summarize = (api: string, r: any): string => {
   switch (api) {
     case "get_performance_data_update_time": return `dữ liệu đến ${x.last_report_date ?? "?"}`;
     case "get_shop_performance": return `30 ngày: doanh số ${x.sales ?? 0}, ${x.orders ?? 0} đơn, ${x.clicks ?? 0} click, hoa hồng ước tính ${x.est_commission ?? 0}`;
-    case "get_campaign_key_metrics_performance": return `Open: ${x.open_campaign_key_metircs?.sales ?? 0} doanh số; Targeted: ${x.targeted_campaign_key_metircs?.sales ?? 0} doanh số`;
+    case "get_campaign_key_metrics_performance": {
+      const o = pick(x, "open_campaign_key_met"), t = pick(x, "targeted_campaign_key_met");
+      return `Open: doanh số ${o?.sales ?? 0}, ${o?.affiliates ?? 0} affiliate; Targeted: doanh số ${t?.sales ?? 0}, ${t?.affiliates ?? 0} affiliate`;
+    }
     case "get_shop_suggested_rate": return `hoa hồng gợi ý ${x.min_rate ?? "?"}% đến ${x.max_rate ?? "?"}%`;
     case "get_auto_add_new_product_toggle_status": return `tự thêm sản phẩm mới: ${x.is_open ? `bật, ${x.commission_rate}%` : "tắt"}`;
     case "get_validation_list": return `${n(x.validation_list)} kỳ đối soát`;
@@ -336,14 +357,18 @@ export async function runAmsCheck(env: Env, shopId: number, fetcher = fetch, now
   await call("get_product_performance", { ...perf, ...page });
   await call("get_affiliate_performance", { ...perf, ...page });
   await call("get_content_performance", { ...perf, ...page, channel: "ShopeeVideo" });
-  await call("get_conversion_report", { ...page, place_order_time_start: now - 30 * 86400, place_order_time_end: now });
+  // Mốc thời gian đơn không được sau ngày dữ liệu mới nhất (Shopee báo "place_order_time_end too late").
+  const dataEnd = reportEndTs(upd?.last_report_date, now);
+  await call("get_conversion_report", { ...page, place_order_time_start: dataEnd - 30 * 86400 + 1, place_order_time_end: dataEnd });
 
   const vals = await call("get_validation_list");
   const v = vals?.validation_list?.[0];
-  if (v?.validation_id) {
+  // Khoảng ngày đặt đơn nằm trong tháng của kỳ đối soát (Shopee báo "place_order_time_start too early" nếu rộng hơn).
+  const range = v?.validation_id ? monthRange(v.validation_month, dataEnd) : null;
+  if (v?.validation_id && range) {
     await call("get_validation_report", {
       ...page, validation_id: v.validation_id, validation_month: v.validation_month, campaign_source: v.campaign_source,
-      place_order_time_start: now - 90 * 86400, place_order_time_end: now,
+      place_order_time_start: range[0], place_order_time_end: range[1],
     });
   } else skip("get_validation_report", "chưa có kỳ đối soát nào");
 
@@ -364,7 +389,8 @@ export async function runAmsCheck(env: Env, shopId: number, fetcher = fetch, now
   else skip("get_targeted_campaign_settings", "shop chưa có Targeted Campaign tự tạo");
 
   await call("get_recommended_affiliate_list", { page_size: 10 });
-  const managed = await call("get_managed_affiliate_list", page);
+  // page_no ở API này là chỉ số bắt đầu tính từ 0: page_no=1 với 4 affiliate trả 0 dòng.
+  const managed = await call("get_managed_affiliate_list", { page_no: 0, page_size: 10 });
   const aff = [...(managed?.affiliate_list ?? [])].map((a: any) => a?.affiliate_id).filter(Boolean).slice(0, 5);
   if (aff.length) await call("query_affiliate_list", { query_type: 1, affiliate_id_list: aff.join(",") });
   else skip("query_affiliate_list", "chưa có affiliate nào trong danh sách quản lý");

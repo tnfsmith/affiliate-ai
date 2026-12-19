@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import {
   READ_APIS, WRITE_APIS, amsGet, amsPath, authStartUrl, buildQuery, decode, exchangeCode, explain, isReadPath, last30,
-  parseCallback, runAmsCheck, sign, takeAmsState,
+  monthRange, parseCallback, reportEndTs, runAmsCheck, sign, takeAmsState,
 } from "../src/ams.ts";
 import { seal } from "../src/oauth.ts";
 
@@ -173,6 +173,9 @@ test("runAmsCheck chỉ gọi API đọc, bằng GET, và báo lỗi từng API"
     assert.equal(c.method, "GET");
     assert.ok(isReadPath(c.path), c.path);
   }
+  const conv = f.calls.find((c) => c.path.endsWith("/get_conversion_report"))!;
+  assert.equal(Number(conv.q.get("place_order_time_end")), reportEndTs("2026-12-18"));
+  assert.equal(f.calls.find((c) => c.path.endsWith("/get_managed_affiliate_list"))?.q.get("page_no"), "0");
   const shop = f.calls.find((c) => c.path.endsWith("/get_shop_performance"))!;
   assert.equal(shop.q.get("start_date"), "20261119");
   assert.equal(shop.q.get("end_date"), "20261218");
@@ -183,4 +186,13 @@ test("runAmsCheck chỉ gọi API đọc, bằng GET, và báo lỗi từng API"
   assert.equal(f.calls.find((c) => c.path.endsWith("/get_targeted_campaign_settings"))?.q.get("campaign_id"), "3");
   assert.equal(f.calls.find((c) => c.path.endsWith("/batch_get_products_suggested_rate"))?.q.get("item_id_list"), "11");
   assert.equal(res.find((r) => r.api === "get_open_campaign_batch_task_result")?.skipped, true);
+});
+
+test("mốc thời gian theo ngày dữ liệu và theo tháng đối soát (giờ VN)", () => {
+  // 2026-12-17 23:59:59 giờ VN = 2026-12-17 16:59:59 UTC
+  assert.equal(reportEndTs("2026-12-17"), Date.UTC(2026, 11, 17, 16, 59, 59) / 1000);
+  assert.deepEqual(monthRange("202611", 2e9), [Date.UTC(2026, 9, 31, 17) / 1000, Date.UTC(2026, 10, 30, 16, 59, 59) / 1000]);
+  const cap = reportEndTs("2026-12-17");
+  assert.equal(monthRange("202612", cap)![1], cap);
+  assert.equal(monthRange("2026-12", cap), null);
 });
