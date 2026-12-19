@@ -221,7 +221,7 @@ export async function rewritePost(env: Env, postId: number): Promise<string> {
   if (!p) return "Chỉ viết lại được bài nháp hoặc bài đã duyệt chưa đăng";
   const ctx = await planCtx(env, postId);
   try {
-    const body = await aiBody(env, s, p, p.short_link ?? "", p.checked_at ?? nowSec(), p.channel, ctx);
+    const body = await aiBody(env, s, p, p.short_link ?? LINK_PH, p.checked_at ?? nowSec(), p.channel, ctx);
     await env.DB.prepare("UPDATE posts SET body=? WHERE id=?").bind(body, postId).run();
     return `AI đã viết lại bài #${postId}`;
   } catch (e) {
