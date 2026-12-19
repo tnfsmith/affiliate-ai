@@ -84,6 +84,17 @@ Cài đặt → Viết bài → "AI viết bài":
 - Nút **So sánh 9router và Dify** ở cuối trang Cài đặt gửi cùng 1 sản phẩm mẫu cho cả hai, đặt 2 bài cạnh nhau kèm số giây trả lời.
 - AI chỉ được dùng thông tin có thật (tên, giá, đã bán, đánh giá, dịp), không chèn link, không dùng từ cấm; ứng dụng còn tự lọc lại và tự gắn giá, link, dòng Quảng cáo. AI lỗi hoặc chậm thì bài dùng mẫu có sẵn. Khi lên plan, AI chỉ viết trong khoảng 45 giây đầu, phần còn lại bấm "AI viết lại cả plan".
 
+## Shopee AMS của shop (trang "Shopee AMS")
+Đọc chiến dịch tiếp thị liên kết **phía shop Opalina** qua nhóm API AMS của Shopee Open Platform v2 (`src/ams.ts`). Khác với phần Affiliate Open API ở trên (tài khoản tiếp thị liên kết, tạo link): AMS không tạo link affiliate, mà cho shop xem và quản lý Open Campaign, Targeted Campaign, % hoa hồng, hiệu quả và đối soát.
+- Cần app loại **Affiliate Marketing Solution Management** trên open.shopee.com (app "opalina affiliate"). App "opalina" loại Seller In House System không gọi được AMS.
+- Secret trên Cloudflare: `SHOPEE_OP_PARTNER_ID` (Live Partner ID), `SHOPEE_OP_PARTNER_KEY` (Live API Partner Key). Biến tuỳ chọn `SHOPEE_OP_REDIRECT`: địa chỉ Shopee chuyển về sau khi cấp quyền. Shopee chỉ nhận tên miền khai báo ở "Live Redirect URL Domain" của app (hiện là `https://opalina.vn`), nên:
+  - hoặc đặt `SHOPEE_OP_REDIRECT=https://opalina.vn/` rồi dán địa chỉ Shopee chuyển về vào ô "Kết nối" ở trang Shopee AMS (trong 10 phút);
+  - hoặc đổi Live Redirect URL Domain sang tên miền của Worker, khi đó Worker tự nhận ở `/oauth/shopee/callback`.
+- Chạy `npm run db:remote` (bảng `shopee_shops`, migration 0005). Token mã hoá AES-GCM như token Facebook, tự làm mới 4 giờ một lần, refresh token 30 ngày.
+- Shop phải đồng ý điều khoản AMS trong Kênh Người Bán → Tiếp thị liên kết, nếu không Shopee trả `error_business` "Please agree to the AMS T&C".
+- Nút **Kiểm tra API AMS** gọi lần lượt 24 API đọc, mỗi danh sách 10 dòng, ghi kết quả từng API (được, lỗi kèm mã và request_id, bỏ qua) và hiện bảng sản phẩm Open Campaign, Targeted Campaign, số liệu 30 ngày.
+- **12 API ghi bị chặn cứng** trong `amsGet` (thêm/bỏ sản phẩm, đổi % hoa hồng, tạo/sửa/kết thúc Targeted Campaign, bật tự thêm sản phẩm mới). Chỉ mở từng cái khi chủ shop đồng ý.
+
 ## Giới hạn gói Free
 10ms CPU mỗi lần chạy, 100.000 request/ngày, D1 5 triệu lượt đọc/ngày. Nếu quét nhiều từ khoá bị quá thời gian, giảm `per_run` hoặc dùng gói Paid $5/tháng.
 

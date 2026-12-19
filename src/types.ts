@@ -5,6 +5,10 @@ export interface Env {
   SHOPEE_AFF_ENDPOINT: string;
   SHOPEE_APP_ID?: string;
   SHOPEE_SECRET?: string;
+  // Shopee Open Platform, app loại Affiliate Marketing Solution Management (nhóm API AMS phía shop)
+  SHOPEE_OP_PARTNER_ID?: string;
+  SHOPEE_OP_PARTNER_KEY?: string;
+  SHOPEE_OP_REDIRECT?: string;
   ADMIN_TOKEN?: string;
   LLM_BASE_URL?: string;
   LLM_MODEL?: string;

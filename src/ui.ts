@@ -10,6 +10,7 @@ import { OAUTH_NAMES, type OAuthPlatform, listAccounts, oauthKeys, oauthReady, r
 import { SECRET_KEYS, isUnset } from "./keys.ts";
 import { clampInt } from "./auto.ts";
 import { icon, logo } from "./icons.ts";
+import { READ_APIS, WRITE_APIS, amsReady, connectedShop, redirectFor, type CheckResult } from "./ams.ts";
 import type { Env } from "./types.ts";
 
 export const esc = (v: unknown) =>
@@ -27,7 +28,10 @@ const NAV: { group: string; items: NavItem[] }[] = [
     { href: "/schedule", icon: "cal", hue: "#8b5cf6", label: "Lịch đăng", title: "Lịch đăng", hint: "Bài sắp đăng, bài lỗi cần xem và kết quả đã đăng.", badge: "failed" },
     { href: "/social", icon: "share", hue: "#3b82f6", label: "Kết nối", title: "Kết nối mạng xã hội", hint: "Đăng nhập Facebook, YouTube và các khoá Threads, Telegram." },
   ] },
-  { group: "Kết quả", items: [{ href: "/report", icon: "chart", hue: "#10b981", label: "Đơn & hoa hồng", title: "Đơn & hoa hồng", hint: "Đơn hàng và hoa hồng theo kênh, ngách và từng bài." }] },
+  { group: "Kết quả", items: [
+    { href: "/report", icon: "chart", hue: "#10b981", label: "Đơn & hoa hồng", title: "Đơn & hoa hồng", hint: "Đơn hàng và hoa hồng theo kênh, ngách và từng bài." },
+    { href: "/ams", icon: "bag", hue: "#ee4d2d", label: "Shopee AMS", title: "Shopee AMS của shop", hint: "Chiến dịch tiếp thị liên kết của shop Opalina qua app AMS trên Shopee Open Platform: sản phẩm, hoa hồng, hiệu quả. Chỉ đọc." },
+  ] },
   { group: "Hệ thống", items: [
     { href: "/settings", icon: "gear", hue: "#64748b", label: "Cài đặt", title: "Cài đặt", hint: "Tìm sản phẩm, viết bài, tự động đăng và các khoá." },
     { href: "/logs", icon: "logs", hue: "#14b8a6", label: "Nhật ký", title: "Nhật ký", hint: "Lịch sử các lần chạy tự động và chạy tay." },
@@ -38,7 +42,7 @@ export const navMeta = (path: string) => NAV_FLAT.find((i) => i.href === path) ?
 
 export const JOB_NAMES: Record<string, string> = {
   radar: "Quét sản phẩm", auto: "Tự tạo bài", publish: "Đăng theo lịch", track: "Kéo báo cáo đơn",
-  check: "Kiểm tra kết nối", writer: "Viết bài", "oauth-fb": "Đăng nhập Facebook", "oauth-yt": "Đăng nhập YouTube", plan: "Lên plan chiến dịch", ai: "AI viết bài",
+  check: "Kiểm tra kết nối", writer: "Viết bài", "oauth-fb": "Đăng nhập Facebook", "oauth-yt": "Đăng nhập YouTube", ams: "Shopee AMS", "oauth-shopee": "Cấp quyền shop AMS", plan: "Lên plan chiến dịch", ai: "AI viết bài",
 };
 
 // Bảng màu: sáng mặc định, tối theo máy hoặc theo nút bấm (lưu trong trình duyệt).
@@ -654,9 +658,64 @@ export async function socialPage(env: Env, origin: string) {
 }
 
 /** Trang chuyển tiếp sau khi Facebook/Google trả về (để cookie đăng nhập được gửi lại). */
-export function bouncePage(msg: string) {
+export function bouncePage(msg: string, back = "/social") {
   const n = nonce();
-  const to = `/social?m=${encodeURIComponent(msg)}`;
+  const to = `${back}?m=${encodeURIComponent(msg)}`;
   return html(`${head("Đang quay lại", n).replace("</head>", `<meta http-equiv="refresh" content="0;url=${esc(to)}"></head>`)}<body><main class="lg"><div class="card">
-<p>${esc(msg)}</p><p><a href="${esc(to)}">Quay lại trang Kết nối</a></p></div></main></body></html>`, n);
+<p>${esc(msg)}</p><p><a href="${esc(to)}">Quay lại</a></p></div></main></body></html>`, n);
+}
+
+// ================= Shopee AMS =================
+
+export interface AmsSnapshot { at: number; shopId: number; results: CheckResult[] }
+
+const pct = (v: unknown) => (v === undefined || v === null ? "" : `${v}%`);
+const day = (t: unknown) => (typeof t === "number" && t > 0 ? (t >= 32503651199 ? "không hạn" : new Date(t * 1000).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })) : "");
+
+export async function amsPage(env: Env, origin: string) {
+  const keys = amsReady(env);
+  const shop = keys ? await connectedShop(env) : null;
+  const s = await getSettings(env);
+  let snap: AmsSnapshot | null = null;
+  try { snap = s.ams_last_check ? JSON.parse(s.ams_last_check) : null; } catch { snap = null; }
+  const redirect = redirectFor(env, origin);
+
+  const step1 = keys ? '<span class="pill ok">Đã đặt</span>' : '<span class="pill warn">Chưa đặt</span>';
+  const step2 = shop
+    ? `<span class="pill ok">Shop ${shop.shop_id}</span> <small>token tự làm mới, cấp quyền lại trước ${esc(day(shop.refresh_expires_at))}</small>`
+    : '<span class="pill warn">Chưa cấp quyền</span>';
+  const setup = `<div class="card"><h2>Thiết lập</h2><div class="tw"><table>
+<tr><td>1. Khoá app AMS trên Cloudflare<br><small><code>SHOPEE_OP_PARTNER_ID</code>, <code>SHOPEE_OP_PARTNER_KEY</code> (Live Partner ID và Live API Partner Key của app "opalina affiliate")</small></td><td class="n">${step1}</td></tr>
+<tr><td>2. Shop cấp quyền cho app<br><small>Đăng nhập bằng tài khoản chủ shop Opalina trên trang Shopee mở ra.</small></td><td class="n">${step2}
+${keys ? `<a class="btn sm${shop ? " g" : ""}" href="/oauth/shopee/start">${shop ? "Cấp quyền lại" : "Cấp quyền shop"}</a>` : ""}</td></tr>
+<tr><td>3. Shop đồng ý điều khoản AMS<br><small>Kênh Người Bán → Marketing → Tiếp thị liên kết. Chưa đồng ý thì Shopee trả lỗi "Please agree to the AMS T&amp;C".</small></td><td class="n"><small>làm trên Shopee</small></td></tr>
+</table></div>
+<details><summary>Shopee chuyển về đâu sau khi cấp quyền</summary><small>Địa chỉ chuyển về đang dùng: <code>${esc(redirect)}</code>.
+Shopee chỉ chấp nhận tên miền khai báo ở app (Live Redirect URL Domain, hiện là opalina.vn). Nếu Shopee chuyển về một trang opalina.vn,
+chép nguyên địa chỉ trên thanh trình duyệt (có <code>code=</code> và <code>shop_id=</code>) dán vào ô dưới trong 10 phút.</small>
+<form method="post" action="/ams/code" class="row" style="margin-top:8px"><input name="url" placeholder="https://opalina.vn/?code=...&amp;shop_id=...&amp;state=..." style="flex:1;min-width:240px" autocomplete="off"><button class="sm">Kết nối</button></form></details>
+${shop ? `<form method="post" action="/ams/forget" class="inline"><input type="hidden" name="shop_id" value="${shop.shop_id}"><button class="g sm d" data-confirm="Xoá token shop ${shop.shop_id} khỏi ứng dụng?">Xoá token khỏi ứng dụng</button></form>` : ""}</div>`;
+
+  let body = setup;
+  if (snap?.results?.length) {
+    const ok = snap.results.filter((r) => r.ok && !r.skipped).length, bad = snap.results.filter((r) => !r.ok).length, sk = snap.results.filter((r) => r.skipped).length;
+    const get = (api: string) => snap!.results.find((r) => r.api === api && r.ok && !r.skipped)?.data;
+    const perf = get("get_shop_performance");
+    const kpi = perf ? `<div class="kpi"><div><small>Doanh số qua affiliate</small><b>${esc(perf.sales ?? 0)}</b></div><div><small>Đơn</small><b>${esc(perf.orders ?? 0)}</b></div><div><small>Click</small><b>${esc(perf.clicks ?? 0)}</b></div><div><small>Hoa hồng ước tính</small><b>${esc(perf.est_commission ?? 0)}</b></div></div>
+<p class="mut" style="margin-top:-4px">30 ngày đến ${esc(perf.fetched_date_range ?? "")}, đơn đã xác nhận, mọi kênh. ROI ${esc(perf.roi ?? "")}.</p>` : "";
+    const items: any[] = get("get_open_campaign_added_product")?.item_list ?? [];
+    const prod = `<div class="card"><h2>Sản phẩm trong Open Campaign</h2>${items.length ? `<div class="tw"><table><tr><th>Sản phẩm</th><th>Trạng thái</th><th class="n">Hoa hồng</th><th>Đến</th></tr>${items.map((i) =>
+      `<tr><td>${esc(i.item_name)}<br><small>ID ${esc(i.item_id)}</small></td><td>${esc(i.campaign_status)}</td><td class="n">${esc(pct(i.commission_rate))}</td><td><small>${esc(day(i.period_end_time))}</small></td></tr>`).join("")}</table></div>` : empty("Chưa có sản phẩm nào, hoặc chưa đọc được.")}</div>`;
+    const camps: any[] = get("get_targeted_campaign_list")?.campaign_list ?? [];
+    const tc = `<div class="card"><h2>Targeted Campaign</h2>${camps.length ? `<div class="tw"><table><tr><th>Chiến dịch</th><th>Trạng thái</th><th class="n">Hoa hồng</th><th class="n">SP / Affiliate</th></tr>${camps.map((c) =>
+      `<tr><td>${esc(c.campaign_name)}<br><small>${esc(c.campaign_source)} · đến ${esc(day(c.period_end_time))}</small></td><td>${esc(c.campaign_status)}</td><td class="n">${esc(pct(c.min_rate))}–${esc(pct(c.max_rate))}</td><td class="n">${esc(c.item_count)} / ${esc(c.affiliate_count)}</td></tr>`).join("")}</table></div>` : empty("Chưa có chiến dịch, hoặc chưa đọc được.")}</div>`;
+    const rows = snap.results.map((r) => `<tr><td><code>${esc(r.api)}</code></td><td>${r.skipped ? '<span class="pill">Bỏ qua</span>' : r.ok ? '<span class="pill ok">Được</span>' : `<span class="pill bad">${esc(r.code ?? "Lỗi")}</span>`}</td><td><small>${esc(r.message)}</small></td><td class="n"><small>${r.ms ? `${r.ms} ms` : ""}</small></td></tr>`).join("");
+    body += `${kpi}<div class="grid2">${prod}${tc}</div><div style="height:14px"></div>
+<div class="card"><h2>Lần kiểm tra gần nhất <span class="pill ${bad ? "warn" : "ok"}">${ok} được · ${bad} lỗi · ${sk} bỏ qua</span></h2><p class="mut" style="margin-top:-4px">Shop ${esc(snap.shopId)}, lúc ${esc(vnDate(snap.at))}.</p><div class="tw"><table>${rows}</table></div></div>`;
+  } else {
+    body += `<div class="card">${empty(shop ? 'Bấm "Kiểm tra API AMS" để đọc thử cả ' + READ_APIS.length + " API." : "Làm xong bước 1 và 2 ở trên rồi bấm Kiểm tra.")}</div>`;
+  }
+  body += `<div class="card"><h2>API ghi: đang tắt</h2><p class="mut" style="margin-top:-4px">${WRITE_APIS.length} API này đổi chiến dịch thật của shop (thêm/bỏ sản phẩm, đổi % hoa hồng, tạo/kết thúc Targeted Campaign). Ứng dụng chặn cứng, chỉ bật khi anh đồng ý từng việc.</p>
+<small>${WRITE_APIS.map((w) => `<code>${w}</code>`).join(" ")}</small></div>`;
+  return body;
 }

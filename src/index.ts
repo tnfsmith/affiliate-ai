@@ -2,11 +2,12 @@ import { runRadar } from "./radar.ts";
 import { runTrack } from "./track.ts";
 import { AI_LABEL, aiProvider, createDraft, aiWrite, buildPrompt, rewritePost } from "./writer.ts";
 import { aiPlan, autoCampaign, buildPlan, cancelPlan, queuePlan } from "./campaigns.ts";
-import { bouncePage, campaignsPage, dashboard, loginPage, logsPage, offersPage, page, postsPage, reportPage, schedulePage, settingsPage, socialPage } from "./ui.ts";
+import { amsPage, bouncePage, campaignsPage, dashboard, loginPage, logsPage, offersPage, page, postsPage, reportPage, schedulePage, settingsPage, socialPage } from "./ui.ts";
 import { cancelSchedule, checkConnection, checkPage, isPlatform, publishDue, queuePost, retrySchedule, targets } from "./social.ts";
 import { autoPipeline, clampInt } from "./auto.ts";
 import { type OAuthPlatform, finishFacebook, finishYouTube, oauthKeys, oauthReady, removeAccount, startUrl, takeState, toggleAccount } from "./oauth.ts";
 import { withRealKeys } from "./keys.ts";
+import { amsReady, authStartUrl, connectedShop, exchangeCode, forgetShop, parseCallback, runAmsCheck, takeAmsState } from "./ams.ts";
 import { FAVICON } from "./icons.ts";
 import { getSettings, logRun, nowSec, setSetting } from "./settings.ts";
 import { parseSettings } from "./form.ts";
@@ -16,8 +17,8 @@ import {
 import type { Env } from "./types.ts";
 
 const COOKIE = "opl_aff";
-const PAGES = new Set(["/", "/campaigns", "/offers", "/posts", "/schedule", "/social", "/report", "/settings", "/logs", "/oauth/fb/start", "/oauth/yt/start", "/oauth/fb/callback", "/oauth/yt/callback"]);
-const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/run/auto", "/auto/draft", "/posts/new", "/offers/hide", "/settings", "/schedule/run", "/social/check", "/campaigns/plan", "/ai/test"]);
+const PAGES = new Set(["/", "/campaigns", "/offers", "/posts", "/schedule", "/social", "/report", "/settings", "/logs", "/oauth/fb/start", "/oauth/yt/start", "/oauth/fb/callback", "/oauth/yt/callback", "/ams", "/oauth/shopee/start", "/oauth/shopee/callback"]);
+const ACTIONS = new Set(["/login", "/logout", "/run/radar", "/run/track", "/run/auto", "/auto/draft", "/posts/new", "/offers/hide", "/settings", "/schedule/run", "/social/check", "/campaigns/plan", "/ai/test", "/ams/check", "/ams/code", "/ams/forget"]);
 const PLAN = /^\/plans\/(\d{1,9})\/(queue|ai|cancel)$/;
 const QUEUE = /^\/posts\/(\d{1,9})\/queue$/;
 const SCHED = /^\/schedule\/(\d{1,9})\/(cancel|retry)$/;
@@ -99,6 +100,19 @@ async function queueAction(env: Env, id: number, form: FormData, now: number): P
   return ["/schedule", results.join(" · ")];
 }
 
+/** Đổi code Shopee lấy token, ghi nhật ký, trả câu thông báo (lỗi không làm hỏng trang). */
+async function connectShop(env: Env, code: string, shopId: number, now: number): Promise<string> {
+  try {
+    const msg = await exchangeCode(env, code, shopId, now);
+    await logRun(env, "oauth-shopee", true, msg);
+    return msg;
+  } catch (e) {
+    const msg = `Không kết nối được shop: ${(e as Error).message}`.slice(0, 300);
+    await logRun(env, "oauth-shopee", false, msg);
+    return msg;
+  }
+}
+
 async function handle(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
@@ -163,6 +177,15 @@ async function handle(req: Request, env: Env): Promise<Response> {
     }
   }
 
+  // Shopee chuyển về sau khi shop cấp quyền cho app AMS (chỉ khi tên miền chuyển về là Worker này).
+  if (method === "GET" && path === "/oauth/shopee/callback") {
+    if (!allow(`o:${ip}`, 10, 60, now)) return tooMany(60);
+    if (!env.ADMIN_TOKEN || !amsReady(env)) return bouncePage("Chưa đặt SHOPEE_OP_PARTNER_ID / SHOPEE_OP_PARTNER_KEY.", "/ams");
+    const cbk = parseCallback(url.toString());
+    if (!cbk || !(await takeAmsState(env, cbk.state, now))) return bouncePage("Phiên cấp quyền đã hết hạn hoặc không hợp lệ, bấm cấp quyền lại.", "/ams");
+    return bouncePage(await connectShop(env, cbk.code, cbk.shopId, now), "/ams");
+  }
+
   if (!(await checkSession(env.ADMIN_TOKEN, req.headers.get("cookie") ?? "", COOKIE, now))) {
     if (method === "POST" && path !== "/logout") return redirect("/");
     return loginPage(env.ADMIN_TOKEN ? "" : "Chưa đặt ADMIN_TOKEN cho Worker.", env.ADMIN_TOKEN ? 200 : 503);
@@ -195,6 +218,12 @@ async function handle(req: Request, env: Env): Promise<Response> {
         return page(env, path, await reportPage(env, d), { ...o, actions: actBtn("/run/track", "Kéo báo cáo", "g") });
       }
       case "/settings": return page(env, path, await settingsPage(env), o);
+      case "/ams": return page(env, path, await amsPage(env, url.origin), { ...o, actions: actBtn("/ams/check", "Kiểm tra API AMS", "g") });
+      case "/oauth/shopee/start": {
+        if (!amsReady(env)) return redirect("/ams", "Chưa đặt SHOPEE_OP_PARTNER_ID / SHOPEE_OP_PARTNER_KEY trên Cloudflare.");
+        if (!allow(`os:${ip}`, 10, 60, now)) return tooMany(60);
+        return new Response(null, { status: 302, headers: { location: await authStartUrl(env, url.origin, now) } });
+      }
       case "/logs": return page(env, path, await logsPage(env, qp("f", 3) === "err"), o);
     }
   }
@@ -252,6 +281,26 @@ async function handle(req: Request, env: Env): Promise<Response> {
     }
     return redirect("/settings#thu-ai", `${lines.join(". ")}. Bài mẫu xem ngay bên dưới.`);
   }
+  if (path === "/ams/check") {
+    if (!(await cooledDown(env, "ams", now))) return redirect("/ams", "Vừa kiểm tra xong, chờ 1 phút rồi bấm lại.");
+    if (!amsReady(env)) return redirect("/ams", "Chưa đặt SHOPEE_OP_PARTNER_ID / SHOPEE_OP_PARTNER_KEY trên Cloudflare.");
+    const shop = await connectedShop(env);
+    if (!shop) return redirect("/ams", "Shop chưa cấp quyền cho app AMS.");
+    const results = await runAmsCheck(env, shop.shop_id, fetch, now);
+    await setSetting(env, "ams_last_check", JSON.stringify({ at: now, shopId: shop.shop_id, results }).slice(0, 200_000));
+    const bad = results.filter((r) => !r.ok);
+    const okN = results.filter((r) => r.ok && !r.skipped).length;
+    await logRun(env, "ams", bad.length === 0, `Kiểm tra ${results.length} API AMS: ${okN} được, ${bad.length} lỗi${bad.length ? `. ${bad.map((r) => `${r.api}: ${r.code}`).join("; ")}` : ""}`);
+    return redirect("/ams", `Đã gọi ${results.length} API đọc: ${okN} được, ${bad.length} lỗi.`);
+  }
+  if (path === "/ams/code") {
+    if (!amsReady(env)) return redirect("/ams", "Chưa đặt SHOPEE_OP_PARTNER_ID / SHOPEE_OP_PARTNER_KEY trên Cloudflare.");
+    const cbk = parseCallback(f("url"));
+    if (!cbk) return redirect("/ams", "Không thấy code và shop_id trong địa chỉ vừa dán.");
+    if (!(await takeAmsState(env, cbk.state, now))) return redirect("/ams", "Địa chỉ đã quá 10 phút hoặc không phải từ nút Cấp quyền của trang này. Bấm cấp quyền lại.");
+    return redirect("/ams", await connectShop(env, cbk.code, cbk.shopId, now));
+  }
+  if (path === "/ams/forget") return redirect("/ams", await forgetShop(env, Number(f("shop_id")) || 0));
   if (path === "/run/track") {
     if (!(await cooledDown(env, "track", now))) return redirect("/report", "Vừa kéo báo cáo xong, chờ 1 phút rồi bấm lại.");
     return redirect(back(req, "/report"), await runTrack(env));
